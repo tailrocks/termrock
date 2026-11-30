@@ -3,7 +3,7 @@
 use jackin_console::domain::agent::{Agent, Provider};
 use jackin_console::domain::instance::{AgentInstanceView, AgentState, InstanceEntry, InstanceId};
 use jackin_console::domain::launch::RefusalReason;
-use jackin_console::domain::tuple::{InstanceChoice, TupleOffer, TupleState};
+use jackin_console::domain::tuple::{InstanceChoice, ModelChoice, TupleOffer, TupleState};
 use jackin_console::fixtures::{Scenario, world_for};
 use jackin_console::launch::LaunchTarget;
 use jackin_console::sim::SimBackend;
@@ -14,7 +14,7 @@ fn choice(agent: Agent, provider: Provider, model: &str) -> InstanceChoice {
         agent,
         provider,
         account: None,
-        model: model.into(),
+        model: ModelChoice::Explicit(model.into()),
     }
 }
 
@@ -28,7 +28,7 @@ fn choice_with_account(
         agent,
         provider,
         account: Some(account.into()),
-        model: model.into(),
+        model: ModelChoice::Explicit(model.into()),
     }
 }
 

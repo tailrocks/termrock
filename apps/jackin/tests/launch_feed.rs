@@ -17,7 +17,7 @@ use jackin_console::domain::instance::{
     UnavailableInstance,
 };
 use jackin_console::domain::launch::{LaunchContent, LaunchFailure, NextStep, RefusalReason};
-use jackin_console::domain::tuple::InstanceChoice;
+use jackin_console::domain::tuple::{InstanceChoice, ModelChoice};
 use jackin_console::fixtures::{Scenario, app_with_world, world_for};
 use jackin_console::launch::{
     EnvAnswer, EnvQuestion, FailedLaunch, LaunchEvent, LaunchFeed, LaunchTarget, ReadyInstance,
@@ -144,13 +144,13 @@ fn the_sim_launch_records_every_selected_agent_and_default_panes_follow_them() {
                 agent: Agent::Codex,
                 provider: Provider::OpenAi,
                 account: Some("acct-codex-primary".into()),
-                model: "gpt-5-codex".into(),
+                model: ModelChoice::Explicit("gpt-5-codex".into()),
             },
             InstanceChoice {
                 agent: Agent::Omp,
                 provider: Provider::OpenCode,
                 account: Some("acct-opencode-go".into()),
-                model: "omp-default".into(),
+                model: ModelChoice::Explicit("omp-default".into()),
             },
         ],
         task: None,
@@ -590,13 +590,13 @@ fn simulated_plain_text_replaces_only_the_lead_account_projection() {
                 agent: Agent::Codex,
                 provider: Provider::OpenAi,
                 account: Some("acct-codex-primary".into()),
-                model: "gpt-5-codex".into(),
+                model: ModelChoice::Explicit("gpt-5-codex".into()),
             },
             InstanceChoice {
                 agent: Agent::Omp,
                 provider: Provider::OpenCode,
                 account: Some("acct-opencode-go".into()),
-                model: "omp-default".into(),
+                model: ModelChoice::Explicit("omp-default".into()),
             },
         ],
         task: None,

@@ -20,7 +20,7 @@ use jackin_console::domain::openshell;
 use jackin_console::domain::role::AccountOrder;
 use jackin_console::domain::surfaces::{LiveFacts, Surfaces};
 use jackin_console::domain::tuple::{
-    AccountRequirement, InstanceChoice, TupleIdentity, TupleOffer, TupleState,
+    AccountRequirement, InstanceChoice, ModelChoice, TupleIdentity, TupleOffer, TupleState,
 };
 use jackin_console::fixtures::{Scenario, app_with_world, world_for};
 use jackin_console::launch::{EnvAnswer, EnvQuestion, LaunchEvent, LaunchFeed, LaunchTarget};
@@ -199,6 +199,10 @@ impl LaunchRecorder {
     fn count(&self) -> usize {
         self.targets.lock().expect("launch records").len()
     }
+
+    fn targets(&self) -> Vec<LaunchTarget> {
+        self.targets.lock().expect("launch records").clone()
+    }
 }
 
 impl Backend for LaunchRecorder {
@@ -315,7 +319,7 @@ fn the_simulator_accepts_each_allowed_model_and_refuses_unknown_models() {
         agent: Agent::Codex,
         provider: Provider::OpenAi,
         account: Some("fixture-model-account".into()),
-        model: model.into(),
+        model: ModelChoice::Explicit(model.into()),
     };
 
     for model in ["model-a", "model-b"] {
@@ -478,25 +482,25 @@ fn the_cockpit_aggregates_credentials_for_every_choice_and_selected_provider() {
             agent: Agent::OpenCode,
             provider: Provider::OpenCode,
             account: None,
-            model: "opencode-default".into(),
+            model: ModelChoice::Explicit("opencode-default".into()),
         },
         InstanceChoice {
             agent: Agent::Omp,
             provider: Provider::Moonshot,
             account: Some("fixture-kimi".into()),
-            model: "omp-moonshot".into(),
+            model: ModelChoice::Explicit("omp-moonshot".into()),
         },
         InstanceChoice {
             agent: Agent::Codex,
             provider: Provider::OpenAi,
             account: Some("fixture-codex".into()),
-            model: "codex-default".into(),
+            model: ModelChoice::Explicit("codex-default".into()),
         },
         InstanceChoice {
             agent: Agent::KimiCode,
             provider: Provider::Moonshot,
             account: Some("fixture-kimi".into()),
-            model: "kimi-default".into(),
+            model: ModelChoice::Explicit("kimi-default".into()),
         },
     ];
 
@@ -796,7 +800,7 @@ fn launch_tuple(world: World, label: &str, expected: InstanceChoice) -> (App, St
     assert_eq!(actual.agent, expected.agent);
     assert_eq!(actual.provider, expected.provider);
     assert_eq!(actual.account, expected.account);
-    assert_eq!(actual.model, expected.model);
+    assert_eq!(actual.model, expected.model.as_str());
     (app, picker)
 }
 
@@ -1085,7 +1089,7 @@ fn a_supported_tuple_and_zero_accounts_do_not_enable_accountless_by_default() {
             agent: Agent::Omp,
             provider: Provider::OpenCode,
             account: None,
-            model: "opencode-default".into(),
+            model: ModelChoice::Explicit("opencode-default".into()),
         }],
         task: None,
     };
@@ -1198,7 +1202,7 @@ fn the_picker_routes_omp_kimi_to_its_moonshot_account_with_reversed_offers() {
             agent: Agent::Omp,
             provider: Provider::Moonshot,
             account: Some("fixture-kimi".into()),
-            model: "kimi-default".into(),
+            model: ModelChoice::Explicit("kimi-default".into()),
         },
     );
 }
@@ -1223,7 +1227,7 @@ fn the_picker_routes_omp_mimo_to_its_mimo_account_with_reversed_offers() {
             agent: Agent::Omp,
             provider: Provider::Mimo,
             account: Some("fixture-mimo".into()),
-            model: "mimo-default".into(),
+            model: ModelChoice::Explicit("mimo-default".into()),
         },
     );
 }
@@ -1248,7 +1252,7 @@ fn the_picker_keeps_omp_opencode_on_the_opencode_account() {
             agent: Agent::Omp,
             provider: Provider::OpenCode,
             account: Some("fixture-opencode".into()),
-            model: "opencode-default".into(),
+            model: ModelChoice::Explicit("opencode-default".into()),
         },
     );
 }
@@ -1276,7 +1280,7 @@ fn assert_live_zai_launch(agent: Agent, docker: bool) {
             agent,
             provider: Provider::Zai,
             account: Some(id.clone()),
-            model,
+            model: ModelChoice::Explicit(model),
         },
     );
     assert!(picker.contains("Role choice"), "{picker}");
@@ -1405,7 +1409,7 @@ fn the_simulator_accepts_matching_credentials_and_refuses_a_mismatched_provider(
             agent: Agent::Omp,
             provider: Provider::Moonshot,
             account: Some(account.into()),
-            model: "kimi-default".into(),
+            model: ModelChoice::Explicit("kimi-default".into()),
         }],
         task: None,
     };
@@ -1692,7 +1696,9 @@ fn an_automatic_binding_change_before_confirmation_refuses_the_selected_account(
 
 #[test]
 fn an_unchanged_automatic_binding_launches_the_selected_account() {
-    let mut app = started(automatic_first_account_world());
+    let mut world = automatic_first_account_world();
+    let recorder = LaunchRecorder::install(&mut world);
+    let mut app = started(world);
     press(&mut app, "enter");
     click_picker_option(&mut app, "Launch · choose Agent", "Codex");
     press(&mut app, "enter");
@@ -1726,6 +1732,37 @@ fn an_unchanged_automatic_binding_launches_the_selected_account() {
     };
     assert_eq!(choice.provider, Provider::OpenAi);
     assert_eq!(choice.model, "codex-model");
+    let targets = recorder.targets();
+    let [target] = targets.as_slice() else {
+        panic!("one launch target expected");
+    };
+    let [choice] = target.instances.as_slice() else {
+        panic!("one launch choice expected");
+    };
+    assert_eq!(choice.model, ModelChoice::Automatic("codex-model".into()));
+
+    let mut world = automatic_first_account_world();
+    let recorder = LaunchRecorder::install(&mut world);
+    let mut app = started(world);
+    app.go(Go::LaunchMany {
+        workspace: Some(1),
+        role: "the-architect".into(),
+        instances: vec![InstanceChoice {
+            agent: Agent::Codex,
+            provider: Provider::OpenAi,
+            account: Some("acct-codex-primary".into()),
+            model: ModelChoice::Explicit("codex-model".into()),
+        }],
+        task: None,
+    });
+    let targets = recorder.targets();
+    let [target] = targets.as_slice() else {
+        panic!("one explicit launch target expected");
+    };
+    assert_eq!(
+        target.instances[0].model,
+        ModelChoice::Explicit("codex-model".into())
+    );
 }
 
 #[test]
@@ -1844,7 +1881,7 @@ fn target(world: &World, workspace: u32, role: &str) -> LaunchTarget {
             agent: Agent::Codex,
             provider: Provider::OpenAi,
             account: Some(account),
-            model: "gpt-5-codex".into(),
+            model: ModelChoice::Explicit("gpt-5-codex".into()),
         }],
         task: None,
     }
