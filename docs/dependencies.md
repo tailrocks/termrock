@@ -15,5 +15,5 @@ vendor or patch an upstream crate to get around a pin.
 | velnor-gen | tag `tools-v0.1.110` (`mise.toml`; helper pinned in `.velnor/rust-ci.lock`) | Generates CI from `.velnor/rust-ci.toml`; see [CI](ci.md). The tools release has no macOS asset yet, so macOS builds the tag's commit `3e56d729` from source (`cargo:` backend, `rev:` pin, `os = ["macos"]`) and Linux uses the release asset (`github:` backend, `os = ["linux"]`, checksum in `mise.lock`). `tools-v0.1.110` still ships no macOS asset (upstream announced one for `0.1.108`); when one lands, use one `github:` pin. Bump by hand, not through Renovate: `mise.toml`, `velnor-gen pin-helper <version>`, `mise lock`, `velnor-gen generate`. |
 | mr-boxington (`mbx`) | 1.32.0 (`mise.toml`) | Cargo wrapper via mise (`[wrappers.cargo]` with `MBX_CARGO_SHIM_MODE=1`, and `mr_boxington = true` on the rust tool); generated CI runs cargo through it. velnor-gen refuses a tool `postinstall`, so the old `mbx setup --yes` postinstall is gone: run `mise exec -- mbx setup --yes` once per machine if mbx asks for it. |
 
-Reviewed 2026-11-20. Testing-stack rationale is in
+Reviewed 2026-12-02. Testing-stack rationale is in
 [functional testing](functional-testing.md).
