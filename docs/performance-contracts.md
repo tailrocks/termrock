@@ -342,7 +342,7 @@ scenario never leave a truncated file.
 
 ## The performance profile and its inventory gate
 
-`cargo nextest run --profile performance --workspace --all-features --no-tests fail`
+`mise exec -- cargo nextest run --profile performance --workspace --all-features --no-tests fail`
 runs every deterministic cost contract in one command: the counter core, the
 fit linearity tests, the library budgets, the four apps' scenarios, Holla's
 and Jackin's projection-reuse tests, the measurement sampling check and the
@@ -358,7 +358,7 @@ its source file and the tests it must hold, and fails when
 
 - nextest does not list a required test, lists it `#[ignore]`d, or the profile
   filter does not match it. This is checked on the real output of
-  `cargo nextest list --profile performance --workspace --all-features
+  `mise exec -- cargo nextest list --profile performance --workspace --all-features
   --message-format json`, which the gate runs itself, so a removed `mod` line,
   an `#[ignore]`, a `#[cfg]` that drops the test or a filter that no longer
   selects it all fail;
@@ -398,10 +398,10 @@ the per-crate all-features jobs (see [decisions](decisions.md), 2026-11-18 and
   `nextest run --profile ci --features ...work-metrics...` step or its job is
   not in the `required` job's `needs`.
 - `performance_nextest_list_runs_every_required_test` runs in that lane with
-  `NEXTEST_PROFILE=ci`. It runs the nested
-  `cargo nextest list --profile performance --workspace --all-features` and
-  fails unless every family and every app contributes each of its required
-  tests, listed, not `#[ignore]`d and selected by the profile. That is the real
+  `NEXTEST_PROFILE=ci`. It runs nextest's nested inventory listing with the
+  inherited mise environment, then fails unless every family and every app
+  contributes each of its required tests, listed, not `#[ignore]`d and selected
+  by the profile. That is the real
   inventory proof, and a nonzero aggregate count cannot stand in for it. The
   list is repeated with `--profile ci`, so a test the profile selects but the
   lane would not run fails as well.
@@ -454,13 +454,14 @@ enabled until repeatable baselines exist.
 
 ## Release measurements
 
-`scripts/measure-performance.sh` is the procedure. It builds `crates/termrock-conformance/tests/regressions/work_measurements.rs`
+`mise exec -- scripts/measure-performance.sh` is the procedure. It builds
+`crates/termrock-conformance/tests/regressions/work_measurements.rs`
 in the release profile without `work-metrics`, runs the ignored tests one at a
 time through `performance-measure`, and prints a summary table of the reports
 with the commit, machine, CPU, compiler and the load average before and after.
 
 ```sh
-scripts/measure-performance.sh
+mise exec -- scripts/measure-performance.sh
 ```
 
 The measured operations, each on the real library path at 1,000 / 10,000 /
@@ -504,39 +505,40 @@ Results are not committed. The report files and the summary stay in
 
 ## The per-family report
 
-`scripts/performance-report.sh` produces the per-family and per-app report
+`mise exec -- scripts/performance-report.sh` produces the per-family and per-app report
 #56 asks for. It runs the `performance` profile with `--all-features` in four
 hash partitions, as CI does, so every contract writes its count report, then
 prints one table grouped by family (`TextViewport`, `ScrollView`, `ScrollPanel`,
 `ListBox`, `TreeView`, `CodeEditor`, `TextArea`, and so on) and by app
 (Showcase, TablePro, Holla, Jackin). Each line is a scenario, an operation, the
 fixture's real record count and the nonzero counters of that operation. A second
-section lists the timing reports of the last `scripts/measure-performance.sh`
+section lists the timing reports from the last
+`mise exec -- scripts/measure-performance.sh` run
 run (median, p95, samples and `instrumentation_enabled`) for the library
 families. Counts and timings stay in separate sections: a count comes from a
 build with the counters on, a time from one with them off, and the two are never
-combined into one number. `scripts/performance-report.sh --no-run` summarizes
+combined into one number. `mise exec -- scripts/performance-report.sh --no-run` summarizes
 the reports already on disk. Every figure comes from a counter or a clock
 reading, none is estimated, and a family with no timing scenario shows none.
 
 ## Commands
 
 ```sh
-cargo nextest run -p termrock-conformance --features work-metrics --test regressions \
+mise exec -- cargo nextest run -p termrock-conformance --features work-metrics --test regressions \
     --no-tests fail -E 'test(/^work_budgets::/)'
-cargo nextest run -p termrock-holla -p termrock-tablepro -p termrock-showcase \
+mise exec -- cargo nextest run -p termrock-holla -p termrock-tablepro -p termrock-showcase \
     --features work-metrics --bins --no-tests fail -E 'test(/^work_metrics_tests::/)'
-cargo nextest run -p jackin-console --features demo,work-metrics --test regressions \
+mise exec -- cargo nextest run -p jackin-console --features demo,work-metrics --test regressions \
     --no-tests fail -E 'test(/^work_budgets::/)'
-cargo nextest run -p termrock-conformance --features work-metrics --no-tests fail \
+mise exec -- cargo nextest run -p termrock-conformance --features work-metrics --no-tests fail \
     -E 'test(/^metrics_tests::/) | test(/^overflow_work::/) | test(/^keyed_cost::/) | test(/^search_detail_cost::/)'
-cargo nextest run -p termrock-shell --features work-metrics --lib --no-tests fail \
+mise exec -- cargo nextest run -p termrock-shell --features work-metrics --lib --no-tests fail \
     -E 'test(/work_contract_/)'
-cargo nextest run -p jackin-console --features demo,work-metrics --lib --no-tests fail \
+mise exec -- cargo nextest run -p jackin-console --features demo,work-metrics --lib --no-tests fail \
     -E 'test(/work_contract_/)'
-cargo nextest run --profile performance --workspace --all-features --no-tests fail
-scripts/measure-performance.sh
-scripts/performance-report.sh
+mise exec -- cargo nextest run --profile performance --workspace --all-features --no-tests fail
+mise exec -- scripts/measure-performance.sh
+mise exec -- scripts/performance-report.sh
 ```
 
 The all-features lane of `rust-test-root` runs these tests for every package.
