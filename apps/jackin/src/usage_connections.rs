@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::backend::{PlainKey, Ticket};
 
-pub const PRODUCTS: [(&str, &str); 12] = [
+pub const PRODUCTS: [(&str, &str); 14] = [
     ("claude", "Claude"),
     ("codex", "ChatGPT"),
     ("muse", "Muse"),
@@ -15,7 +15,22 @@ pub const PRODUCTS: [(&str, &str); 12] = [
     ("antigravity", "Antigravity (Google AI)"),
     ("opencode", "OpenCode"),
     ("openrouter", "OpenRouter"),
+    ("openai-platform", "OpenAI Platform"),
+    ("google-cloud-billing", "Google Cloud"),
 ];
+
+pub fn product_label(id: &str) -> &str {
+    match id {
+        "codex" | "chatgpt" => "ChatGPT / Codex",
+        "zai" => "Z.AI",
+        "cursor" => "Cursor",
+        "amp" => "Amp",
+        _ => PRODUCTS
+            .iter()
+            .find(|(product, _)| *product == id)
+            .map_or(id, |(_, label)| *label),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageEntry {
@@ -28,6 +43,7 @@ pub struct UsageEntry {
     pub hub: Option<String>,
     pub region: Option<String>,
     pub device_login: bool,
+    pub linked_profiles: Vec<String>,
 }
 
 impl UsageEntry {
@@ -250,6 +266,22 @@ impl BoardProvider {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalProfileRow {
+    pub id: String,
+    pub tool: String,
+    pub name: String,
+    pub path: String,
+    pub aliases: Vec<String>,
+    pub active: bool,
+    pub routing: String,
+    pub linked_account: Option<String>,
+    pub linked_label: Option<String>,
+    pub value: String,
+    pub details: Vec<String>,
+    pub tone: termrock::theme::Tone,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
     pub providers: Vec<BoardProvider>,
@@ -262,6 +294,7 @@ pub struct UsageBoard {
     pub rows: Vec<BoardMetric>,
     pub share: String,
     pub settings: BoardSettings,
+    pub local_profiles: Vec<LocalProfileRow>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

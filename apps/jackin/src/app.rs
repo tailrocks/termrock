@@ -96,6 +96,8 @@ type Layers = ShellLayers<ModalResult, World, Route>;
 type ClosedLayer = LayerEntry<ModalResult, World, Route>;
 
 #[derive(Debug, Clone)]
+// `Msg` carries `UsageUpdate::Saved(UsageEntry)` unboxed for API compatibility with `jackin-tui`.
+#[allow(clippy::large_enum_variant)]
 pub enum Remote {
     Msg(Msg),
     Reloaded(Box<Snapshot>),
@@ -778,6 +780,9 @@ impl App {
             if !o.consumed() && route != Route::Accounts {
                 o = self.router.accounts_mut().on_msg(m, &mut self.world, cx);
             }
+            if !o.consumed() && route != Route::Usage {
+                o = self.router.usage_mut().on_msg(m, &mut self.world, cx);
+            }
             if !o.consumed()
                 && route != Route::Roles
                 && let Some(roles) = self.router.roles_mut()
@@ -989,6 +994,9 @@ impl App {
                 ),
                 (MenuItem::new("Filter…").shortcut("/"), k('/')),
             ],
+            Route::Usage if world.backend.usage_connections().is_some() => {
+                vec![(MenuItem::new("Refresh").shortcut("r"), k('r'))]
+            }
             Route::Usage => vec![
                 (MenuItem::new("Refresh").shortcut("r"), k('r')),
                 (MenuItem::new("Manage in Accounts").shortcut("m"), k('m')),
@@ -1038,21 +1046,29 @@ impl App {
             "Ctrl+Q"
         };
         file.push((MenuItem::new("Quit jackin").shortcut(quit_shortcut), Quit));
+        let unified_usage = world.backend.usage_connections().is_some();
+        let accounts_label = if unified_usage {
+            "Accounts & Usage"
+        } else {
+            "Account & Usage Center"
+        };
         let mut go = vec![
             (
                 MenuItem::new("Workspace manager").shortcut("Esc"),
                 HostCmd::Manager,
             ),
             (
-                MenuItem::new("Account & Usage Center").shortcut("c"),
+                MenuItem::new(accounts_label).shortcut("c"),
                 HostCmd::Accounts,
             ),
-            (MenuItem::new("Usage").shortcut("u"), HostCmd::Usage),
-            (
-                MenuItem::new("Global settings").shortcut("s"),
-                HostCmd::Settings,
-            ),
         ];
+        if !unified_usage {
+            go.push((MenuItem::new("Usage").shortcut("u"), HostCmd::Usage));
+        }
+        go.push((
+            MenuItem::new("Global settings").shortcut("s"),
+            HostCmd::Settings,
+        ));
         if world.surfaces.roles.is_some() {
             go.push((MenuItem::new("Roles").shortcut("R"), HostCmd::Roles));
         }
@@ -1327,6 +1343,18 @@ impl App {
                     ],
                 ),
             ],
+            Route::Usage if self.world.backend.usage_connections().is_some() => vec![(
+                "Accounts & Usage",
+                vec![
+                    ("1-4 / [ ]", "switch lens"),
+                    ("↑↓ j k", "move"),
+                    ("Enter", "details / open linked"),
+                    ("r", "refresh"),
+                    ("n", "connect usage account…"),
+                    ("A", "add execution account…"),
+                    ("Esc", "close"),
+                ],
+            )],
             Route::Usage => vec![
                 (
                     "Usage",
@@ -2051,9 +2079,17 @@ impl App {
                 self.open_page(page);
             }
             Go::Accounts { select } => {
-                self.show_tab(TAB_ACCOUNTS);
-                self.router.accounts_mut().select(select);
-                self.enter_route();
+                if self.world.backend.usage_connections().is_some() {
+                    self.show_tab(TAB_USAGE);
+                    if select.is_some() {
+                        self.router.usage_mut().select_execution(select);
+                    }
+                    self.enter_route();
+                } else {
+                    self.show_tab(TAB_ACCOUNTS);
+                    self.router.accounts_mut().select(select);
+                    self.enter_route();
+                }
             }
             Go::Usage { select } => {
                 self.show_tab(TAB_USAGE);
@@ -2569,19 +2605,29 @@ impl App {
                 )
                 .priority(1),
             );
-            if route != Route::Usage {
-                right.push(
-                    Segment::new("u Usage", Tone::Muted)
-                        .clickable(STRIP_USAGE)
-                        .priority(2),
-                );
-            }
-            if route != Route::Accounts {
-                right.push(
-                    Segment::new("c Accounts", Tone::Muted)
-                        .clickable(STRIP_ACCOUNTS)
-                        .priority(3),
-                );
+            if self.world.backend.usage_connections().is_some() {
+                if !matches!(route, Route::Usage | Route::Accounts) {
+                    right.push(
+                        Segment::new("c Accounts & Usage", Tone::Muted)
+                            .clickable(STRIP_ACCOUNTS)
+                            .priority(2),
+                    );
+                }
+            } else {
+                if route != Route::Usage {
+                    right.push(
+                        Segment::new("u Usage", Tone::Muted)
+                            .clickable(STRIP_USAGE)
+                            .priority(2),
+                    );
+                }
+                if route != Route::Accounts {
+                    right.push(
+                        Segment::new("c Accounts", Tone::Muted)
+                            .clickable(STRIP_ACCOUNTS)
+                            .priority(3),
+                    );
+                }
             }
             if route != Route::Settings {
                 right.push(
@@ -2882,6 +2928,9 @@ impl shell::KeyHost for App {
             ShellAction::App(JackinCmd::Accounts)
                 if matches!(route, Route::Manager | Route::Usage) =>
             {
+                if self.world.backend.usage_connections().is_some() && route == Route::Usage {
+                    return Outcome::Ignored;
+                }
                 self.go(Go::Accounts { select: None });
                 Outcome::Changed
             }
