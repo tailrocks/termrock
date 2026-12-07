@@ -1244,7 +1244,7 @@ impl Page<Jackin> for UsageScreen {
                 .into_iter()
                 .map(|(lens, id_suffix, label)| {
                     let id = LIST.sub(id_suffix);
-                    let button = if self.lens == lens {
+                    let button = if self.lens == lens && !ctx.interaction.focus_hidden {
                         Button::primary(id, label)
                     } else {
                         Button::secondary(id, label)

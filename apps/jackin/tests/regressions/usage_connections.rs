@@ -1038,3 +1038,192 @@ fn product_label_resolves_raw_slugs() {
     assert_eq!(product_label("cursor"), "Cursor");
     assert_eq!(product_label("amp"), "Amp");
 }
+
+fn buffer_cell_for(
+    app: &mut jackin_console::app::App,
+    needle: &str,
+) -> (ratatui::style::Color, ratatui::style::Color) {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).expect("test terminal");
+    terminal
+        .draw(|f| termrock::runtime::Application::render(app, f))
+        .expect("draw");
+    let buf = terminal.backend().buffer();
+    for y in 0..buf.area.height {
+        let row: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+        if let Some(byte_idx) = row.find(needle) {
+            let x = row[..byte_idx].chars().count() as u16;
+            let cell = &buf[(x, y)];
+            return (cell.fg, cell.bg);
+        }
+    }
+    panic!("needle {needle:?} not found in rendered buffer");
+}
+
+#[test]
+fn board_reply_while_away_from_usage_screen_still_loads_on_return() {
+    let (mut app, backend) = accounts_with_usage();
+    let (init_ticket, _) = backend
+        .pending
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("initial board request");
+
+    // Leave Accounts & Usage while still in View::Loading.
+    app.go(Go::Manager);
+    screen(&mut app);
+
+    // Deliver the board response while on another screen.
+    let mut data = empty_board(true);
+    let mut row = board_metric(
+        "zai",
+        Some("owned"),
+        "session",
+        "Work quota",
+        "Session",
+        "42% left",
+    );
+    row.group = "Z.AI".into();
+    data.rows = vec![row];
+    app.deliver(&Msg::UsageConnection {
+        ticket: init_ticket,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+
+    // Returning to Accounts & Usage must show the loaded board, not View::Loading.
+    app.go(Go::Accounts { select: None });
+    let shown = screen(&mut app);
+    assert!(!shown.contains("Loading usage…"), "{shown}");
+    assert!(shown.contains("42% left"), "{shown}");
+}
+
+#[test]
+fn selected_lens_button_neutralizes_under_modal() {
+    let (mut app, backend) = accounts_with_usage();
+    let (init_ticket, _) = backend
+        .pending
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("initial board request");
+    app.deliver(&Msg::UsageConnection {
+        ticket: init_ticket,
+        update: UsageUpdate::Board(Box::new(empty_board(true))),
+    });
+
+    let accent = termrock::theme::Theme::for_level(termrock::theme::ColorLevel::TrueColor).accent;
+    let (_fg_active, bg_active) = buffer_cell_for(&mut app, "1/p Priority");
+    assert_eq!(bg_active, accent, "active lens button uses accent");
+
+    press(&mut app, "n");
+    connection_form_is_open(&mut app);
+    let (fg_under_modal, bg_under_modal) = buffer_cell_for(&mut app, "1/p Priority");
+    assert_ne!(
+        bg_under_modal, accent,
+        "selected lens must neutralize bg under modal"
+    );
+    assert_ne!(
+        fg_under_modal, accent,
+        "selected lens must neutralize fg under modal"
+    );
+}
+
+#[test]
+fn open_account_from_local_profiles_selects_unified_reading_member() {
+    use jackin_console::usage_connections::LocalProfileRow;
+
+    let (mut app, backend) = accounts_with_usage();
+    let (init_ticket, _) = backend
+        .pending
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("initial board request");
+
+    let mut data = empty_board(false);
+    let mut other = board_metric(
+        "zai",
+        Some("zai-1"),
+        "session",
+        "Z.AI Account",
+        "Session",
+        "90% left",
+    );
+    other.group = "Z.AI".into();
+
+    let mut unified = board_metric(
+        "codex",
+        None,
+        "unified",
+        "Unified Codex",
+        "5h Window",
+        "50% left",
+    );
+    unified.group = "ChatGPT / Codex".into();
+    unified.members = vec![usage_entry("codex-member", "codex", "Codex Member")];
+
+    data.rows = vec![other, unified];
+    data.local_profiles = vec![LocalProfileRow {
+        id: "prof-1".into(),
+        tool: "Codex".into(),
+        name: "default".into(),
+        path: "~/.codex".into(),
+        linked_account: Some("codex-member".into()),
+        linked_label: Some("Codex Member".into()),
+        routing: "Codex Member".into(),
+        value: "Active".into(),
+        ..Default::default()
+    }];
+
+    app.deliver(&Msg::UsageConnection {
+        ticket: init_ticket,
+        update: UsageUpdate::Board(Box::new(data.clone())),
+    });
+
+    press(&mut app, "3");
+    click_text(&mut app, "Open account");
+    if let Some((all_ticket, _)) = backend.pending.lock().unwrap().pop() {
+        app.deliver(&Msg::UsageConnection {
+            ticket: all_ticket,
+            update: UsageUpdate::Board(Box::new(data)),
+        });
+    }
+
+    let shown = screen(&mut app);
+    assert!(shown.contains("Unified Codex"), "{shown}");
+    assert!(shown.contains("5h Window"), "{shown}");
+}
+
+#[test]
+fn preview_renders_distinct_exact_value_from_inspector() {
+    let (mut app, backend) = accounts_with_usage();
+    let (init_ticket, _) = backend
+        .pending
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("initial board request");
+
+    let mut data = empty_board(true);
+    let mut row = board_metric(
+        "zai",
+        Some("owned"),
+        "session",
+        "Work quota",
+        "Session",
+        "50%",
+    );
+    row.group = "Z.AI".into();
+    row.exact_value = "50 / 100 requests".into();
+    row.inspector = vec!["50 / 100 requests".into()];
+    data.rows = vec![row];
+
+    app.deliver(&Msg::UsageConnection {
+        ticket: init_ticket,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+
+    let shown = screen(&mut app);
+    assert!(shown.contains("50 / 100 requests"), "{shown}");
+}

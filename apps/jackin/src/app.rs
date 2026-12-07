@@ -780,6 +780,9 @@ impl App {
             if !o.consumed() && route != Route::Accounts {
                 o = self.router.accounts_mut().on_msg(m, &mut self.world, cx);
             }
+            if !o.consumed() && route != Route::Usage {
+                o = self.router.usage_mut().on_msg(m, &mut self.world, cx);
+            }
             if !o.consumed()
                 && route != Route::Roles
                 && let Some(roles) = self.router.roles_mut()

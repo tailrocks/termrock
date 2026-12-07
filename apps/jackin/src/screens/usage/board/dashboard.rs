@@ -37,6 +37,7 @@ pub(super) struct Entry {
     pub(super) indices: Vec<usize>,
     pub(super) ranked: Vec<usize>,
     pub(super) account: Option<UsageEntry>,
+    member_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -189,6 +190,7 @@ impl Dashboard {
                     indices: vec![i],
                     ranked: Vec::new(),
                     account: account.cloned(),
+                    member_ids: Vec::new(),
                 });
             } else {
                 entries.push(Entry {
@@ -209,6 +211,7 @@ impl Dashboard {
                     indices: vec![i],
                     ranked: Vec::new(),
                     account: None,
+                    member_ids: row.members.iter().map(|m| m.id.clone()).collect(),
                 });
             }
         }
@@ -234,6 +237,7 @@ impl Dashboard {
                             indices: Vec::new(),
                             ranked: Vec::new(),
                             account: Some(account.clone()),
+                            member_ids: Vec::new(),
                         });
                     }
                 }
@@ -354,10 +358,19 @@ impl Dashboard {
     }
 
     pub(super) fn select_account(&mut self, account_id: &str) -> bool {
-        if let Some(pos) = self.entries.iter().position(|entry| {
-            entry.account.as_ref().is_some_and(|a| a.id == account_id)
-                || matches!(&entry.key, RowKey::Account(_, id) if id == account_id)
-        }) {
+        let pos = self
+            .entries
+            .iter()
+            .position(|entry| {
+                entry.account.as_ref().is_some_and(|a| a.id == account_id)
+                    || matches!(&entry.key, RowKey::Account(_, id) if id == account_id)
+            })
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .position(|entry| entry.member_ids.iter().any(|id| id == account_id))
+            });
+        if let Some(pos) = pos {
             self.list.cursor = pos;
             self.table.cursor = pos;
             self.list.core.scroll.ensure_visible(pos);
@@ -662,9 +675,6 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
         y = 1;
         let row = &data.rows[indices[0]];
         let mut seen: Vec<&str> = vec![row.label.trim(), row.value.trim()];
-        if !row.exact_value.trim().is_empty() {
-            seen.push(row.exact_value.trim());
-        }
         if let Some(reset_text) = &row.reset
             && !reset_text.trim().is_empty()
             && y < inner.height
