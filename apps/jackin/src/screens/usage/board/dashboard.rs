@@ -4,7 +4,11 @@ use std::{
 };
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
-use termrock::core::{id::WidgetId, pointer::MouseTarget};
+use termrock::core::{
+    event::Outcome,
+    id::WidgetId,
+    pointer::{MouseTarget, PointerEvent},
+};
 use termrock::theme::Tone;
 use termrock::ui::{ctx::RenderCtx, text};
 use termrock::widgets::{
@@ -54,6 +58,11 @@ pub(super) struct Dashboard {
     pub(super) list: ListBox,
     pub(super) buttons: Vec<(&'static str, Button)>,
     pub(super) table: GroupedTable,
+    /// Which ROWS widget the last render actually drew: the grouped table
+    /// or the compact/priority `ListBox`. Pointer and keyboard routing
+    /// must follow the rendered widget, not the tab alone, because the
+    /// compact fallback renders the list even in All Usage.
+    pub(super) table_rendered: bool,
 }
 
 impl Default for Dashboard {
@@ -68,6 +77,7 @@ impl Default for Dashboard {
                 ROWS,
                 vec!["Account".into(), "Reading".into(), "Value".into()],
             ),
+            table_rendered: false,
         }
     }
 }
@@ -292,6 +302,22 @@ impl Dashboard {
         self.list.core.scroll.ensure_visible(cursor);
     }
 
+    /// Route ROWS pointer input to the widget the last render drew.
+    /// Wheel events go only to that widget: it owns the scroll state the
+    /// renderer reads. Table clicks sync the cursor into the list that
+    /// owns keyboard navigation, then keep list click bookkeeping.
+    pub(super) fn rows_pointer(&mut self, ev: &PointerEvent) -> Outcome {
+        if self.table_rendered {
+            let response = self.table.pointer(ev);
+            self.list.cursor = self.table.cursor;
+            if ev.wheel().is_some() {
+                return response.outcome();
+            }
+            return self.list.pointer(ev).outcome();
+        }
+        self.list.pointer(ev).outcome()
+    }
+
     pub(super) fn button_pointer(
         &mut self,
         ev: &termrock::core::pointer::PointerEvent,
@@ -311,6 +337,7 @@ impl Dashboard {
         data: Option<&UsageBoard>,
         status: Status<'_>,
     ) {
+        self.table_rendered = false;
         let theme = ctx.theme;
         let title = if priority { "Priority" } else { "All Usage" };
         let meta = data.map_or_else(String::new, |data| {
@@ -491,9 +518,18 @@ impl Dashboard {
         _data: &UsageBoard,
         heading: &str,
     ) {
+        self.table_rendered = true;
         self.table.headings = vec!["Account".into(), "Reading".into(), heading.into()];
         self.table.cursor = self.cursor();
         self.table.render(list, buf, ctx, ctx.theme.canvas);
+        // The grouped layout is the navigation viewport when the table is
+        // rendered: the hidden ListBox never renders in this mode, so its
+        // viewport would stay zero (or stale from Priority) and
+        // PageUp/PageDown would move a single entry. Feed it the number
+        // of entries the table viewport actually shows.
+        if self.table.page_len > 0 {
+            self.list.core.scroll.set_viewport(self.table.page_len);
+        }
         // Pointer clicks on the table move its cursor; mirror into the list
         // that owns keyboard navigation so both read one selection.
         if self.table.cursor != self.cursor() {
@@ -666,4 +702,140 @@ pub(super) fn quota_bar(
             BarSegment::Track
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usage_connections::BoardSettings;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::layout::Position;
+    use termrock::core::event::Key;
+    use termrock::core::focus::FocusRing;
+    use termrock::core::hit::{Axis, HitRegistry};
+    use termrock::core::pointer::PointerEvent;
+    use termrock::theme::{ColorLevel, Theme};
+    use termrock::ui::ctx::{Interaction, RenderCtx};
+
+    fn metric(i: usize) -> BoardMetric {
+        BoardMetric {
+            member_preferences: Vec::new(),
+            account: Some(format!("a{i}")),
+            members: Vec::new(),
+            provider: "p".into(),
+            metric: format!("m{i}"),
+            title: format!("acct{i}"),
+            label: "Session".into(),
+            bounded: false,
+            value: "1%".into(),
+            exact_value: String::new(),
+            group: "P".into(),
+            bar: None,
+            severity: Tone::Normal,
+            reset: None,
+            inspector: Vec::new(),
+            details: Vec::new(),
+            pinned: false,
+        }
+    }
+
+    fn board_data(n: usize) -> UsageBoard {
+        UsageBoard {
+            providers: Vec::new(),
+            priority: false,
+            summary: "All Usage".into(),
+            notices: Vec::new(),
+            attention: Vec::new(),
+            empty: false,
+            alerts: Vec::new(),
+            rows: (0..n).map(metric).collect(),
+            share: String::new(),
+            settings: BoardSettings {
+                flags: Vec::new(),
+                warning: 80,
+                critical: 95,
+                hidden: Vec::new(),
+                proxy: false,
+            },
+        }
+    }
+
+    fn render(dashboard: &mut Dashboard, data: &UsageBoard, area: Rect) -> (Buffer, HitRegistry) {
+        let theme = Theme::for_level(ColorLevel::TrueColor);
+        let mut buf = Buffer::empty(area);
+        let mut hits = HitRegistry::default();
+        let mut ring = FocusRing::default();
+        {
+            let mut ctx = RenderCtx::new(&theme, Interaction::default(), &mut hits, &mut ring);
+            dashboard.render(area, &mut buf, &mut ctx, false, Some(data), Status::Ready);
+        }
+        (buf, hits)
+    }
+
+    #[test]
+    fn compact_layout_wheel_scrolls_the_rendered_list_not_the_table() {
+        // Width < 40 renders the plain ListBox even in All Usage, so the
+        // wheel must move the list scroll the renderer reads, not the
+        // hidden grouped table's scroll.
+        let data = board_data(20);
+        let mut dashboard = Dashboard::default();
+        dashboard.replace(&data);
+        let (_, hits) = render(&mut dashboard, &data, Rect::new(0, 0, 30, 12));
+        assert!(!dashboard.table_rendered);
+        let ev = PointerEvent::wheel_on(
+            &hits,
+            ROWS,
+            Axis::Vertical,
+            3,
+            Position::new(5, 5),
+            KeyModifiers::NONE,
+        );
+        let _ = dashboard.rows_pointer(&ev);
+        assert!(
+            dashboard.list.core.scroll.offset > 0,
+            "wheel must scroll the visible list"
+        );
+        assert_eq!(dashboard.table.scroll.offset, 0);
+    }
+
+    #[test]
+    fn grouped_layout_feeds_its_viewport_to_keyboard_paging() {
+        // The hidden ListBox never renders in the grouped layout; without
+        // feeding it the table's entry page size, PageDown moves one row.
+        let data = board_data(20);
+        let mut dashboard = Dashboard::default();
+        dashboard.replace(&data);
+        let _ = render(&mut dashboard, &data, Rect::new(0, 0, 80, 14));
+        assert!(dashboard.table_rendered);
+        let page = dashboard.table.page_len;
+        assert!(page > 1 && page < 20, "page size from layout: {page}");
+        assert_eq!(dashboard.list.core.scroll.viewport_len, page);
+        let _ = dashboard.list.on_key(&Key {
+            code: KeyCode::PageDown,
+            mods: KeyModifiers::NONE,
+        });
+        assert_eq!(dashboard.cursor(), page);
+    }
+
+    #[test]
+    fn grouped_layout_wheel_scrolls_the_rendered_table() {
+        let data = board_data(20);
+        let mut dashboard = Dashboard::default();
+        dashboard.replace(&data);
+        let (_, hits) = render(&mut dashboard, &data, Rect::new(0, 0, 80, 14));
+        assert!(dashboard.table_rendered);
+        let ev = PointerEvent::wheel_on(
+            &hits,
+            ROWS,
+            Axis::Vertical,
+            3,
+            Position::new(5, 5),
+            KeyModifiers::NONE,
+        );
+        let _ = dashboard.rows_pointer(&ev);
+        assert!(
+            dashboard.table.scroll.offset > 0,
+            "wheel must scroll the visible table"
+        );
+    }
 }

@@ -42,7 +42,10 @@ pub struct GroupedTable {
     pub scroll: ScrollPane,
     pub headings: Vec<String>,
     pub rows: Vec<GroupedRow>,
-    revealed_cursor: Option<usize>,
+    /// Entries intersecting the viewport on the last render; used as the
+    /// keyboard page size by owners that navigate entries, not lines.
+    pub page_len: usize,
+    revealed_key: Option<(usize, usize, u64)>,
 }
 
 impl GroupedTable {
@@ -53,7 +56,8 @@ impl GroupedTable {
             scroll: ScrollPane::default(),
             headings,
             rows: Vec::new(),
-            revealed_cursor: None,
+            page_len: 0,
+            revealed_key: None,
         }
     }
 
@@ -62,7 +66,7 @@ impl GroupedTable {
         if self.cursor >= self.rows.len() {
             self.cursor = self.rows.len().saturating_sub(1);
         }
-        self.revealed_cursor = None;
+        self.revealed_key = None;
     }
 
     pub fn pointer(&mut self, ev: &PointerEvent) -> Response<()> {
@@ -209,15 +213,42 @@ impl GroupedTable {
         );
         self.scroll.set_content(total_lines);
         self.scroll.set_viewport(viewport);
-        if viewport > 0 && self.revealed_cursor != Some(self.cursor) {
+        // Reveal again when the cursor moves OR the layout changes under
+        // it (viewport resize, narrower columns wrapping rows taller):
+        // the selected span is recomputed from `starts`/`heights`, so a
+        // layout fingerprint must invalidate the cached reveal, otherwise
+        // a shrink can leave the selection below the retained offset.
+        let mut layout_hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for w in &widths {
+            layout_hash = (layout_hash ^ *w as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        for h in &heights {
+            layout_hash = (layout_hash ^ *h as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        let reveal_key = (self.cursor, viewport, layout_hash);
+        if viewport > 0 && self.revealed_key != Some(reveal_key) {
             if let Some(pos) = rows
                 .iter()
                 .position(|r| matches!(r, Row::Entry(i, _) if *i == self.cursor))
             {
                 self.scroll.reveal_span(starts[pos], heights[pos]);
             }
-            self.revealed_cursor = Some(self.cursor);
+            self.revealed_key = Some(reveal_key);
         }
+        self.page_len = if viewport == 0 {
+            0
+        } else {
+            let offset = self.scroll.offset;
+            rows.iter()
+                .enumerate()
+                .filter(|(pos, r)| {
+                    matches!(r, Row::Entry(..))
+                        && starts[*pos] < offset + viewport
+                        && starts[*pos] + heights[*pos] > offset
+                })
+                .count()
+                .max(1)
+        };
         ctx.control(self.id, body, false);
         ctx.scrollable(self.id, body);
         let focused = ctx.interaction.focused(self.id);
@@ -441,6 +472,87 @@ mod tests {
         let fg = found.expect("value drawn");
         let row_bg = buf[(0, 2)].bg;
         assert_eq!(fg, theme.tone_on(Tone::Error, row_bg));
+    }
+
+    #[test]
+    fn shrinking_the_viewport_reveals_the_selected_row_again() {
+        // Ten one-line entries, cursor 4: fully visible at height 12 with
+        // offset 0. Shrinking to height 4 keeps the cursor index, so only
+        // a layout-aware reveal cache moves the offset to show it again.
+        let rows: Vec<_> = (0..10)
+            .map(|i| {
+                GroupedRow::new(
+                    "P",
+                    vec![format!("acct{i}"), "Session".into()],
+                    "1%",
+                    Tone::Normal,
+                )
+            })
+            .collect();
+        let mut t = table(rows);
+        t.cursor = 4;
+        let (_, _, _) = render(&mut t, Rect::new(0, 0, 40, 12));
+        assert_eq!(t.scroll.offset, 0);
+        let (buf, _, _) = render(&mut t, Rect::new(0, 0, 40, 4));
+        // Selected entry starts at line 5 (group header + 4 entries) and
+        // must land inside the 3-line viewport.
+        assert!(
+            t.scroll.offset <= 5 && 5 < t.scroll.offset + 3,
+            "selection re-revealed after shrink, offset={}",
+            t.scroll.offset
+        );
+        let all: String = (0..4).map(|y| text(&buf, y)).collect::<Vec<_>>().join("\n");
+        assert!(all.contains("acct4"), "selected row drawn:\n{all}");
+    }
+
+    #[test]
+    fn narrower_columns_rewrap_and_reveal_the_selected_row_again() {
+        // Long account cells wrap taller when columns narrow, pushing the
+        // selected entry below the retained offset without any cursor or
+        // row change; the wrapping fingerprint must re-trigger reveal.
+        let rows: Vec<_> = (0..6)
+            .map(|i| {
+                GroupedRow::new(
+                    "P",
+                    vec![
+                        format!("account number {i} with several words"),
+                        "Session".into(),
+                    ],
+                    "1%",
+                    Tone::Normal,
+                )
+            })
+            .collect();
+        let mut t = table(rows);
+        t.cursor = 5;
+        let (_, _, _) = render(&mut t, Rect::new(0, 0, 80, 8));
+        let wide_offset = t.scroll.offset;
+        let (buf, _, _) = render(&mut t, Rect::new(0, 0, 30, 8));
+        assert!(
+            t.scroll.offset != wide_offset || t.scroll.offset > 0,
+            "narrower layout must re-reveal, offset={}",
+            t.scroll.offset
+        );
+        let all: String = (0..8).map(|y| text(&buf, y)).collect::<Vec<_>>().join("\n");
+        assert!(all.contains("5 with several"), "selected row drawn:\n{all}");
+    }
+
+    #[test]
+    fn page_len_counts_the_entries_in_the_viewport() {
+        let rows: Vec<_> = (0..10)
+            .map(|i| {
+                GroupedRow::new(
+                    "P",
+                    vec![format!("acct{i}"), "Session".into()],
+                    "1%",
+                    Tone::Normal,
+                )
+            })
+            .collect();
+        let mut t = table(rows);
+        // Height 6: heading + 5 body lines = group header + 4 entries.
+        let (_, _, _) = render(&mut t, Rect::new(0, 0, 40, 6));
+        assert_eq!(t.page_len, 4);
     }
 
     #[test]
