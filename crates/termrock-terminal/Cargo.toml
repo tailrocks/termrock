@@ -21,7 +21,7 @@ work-metrics = [
 
 [dependencies]
 ratatui = { workspace = true }
-termpane = { git = "https://github.com/tailrocks/termpane", rev = "d05d114bdce504d184b00836376a350851806f61", default-features = false }
+termpane = { git = "https://github.com/tailrocks/termpane", rev = "c4be70285cc8fbd8a1f0655ea82b343ea7cce69b", default-features = false }
 termrock-controls = { workspace = true }
 termrock-core = { workspace = true }
 termrock-metrics = { workspace = true }
