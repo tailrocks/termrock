@@ -1257,7 +1257,7 @@ fn usage_quota_gauges_require_a_bounded_reading() {
 }
 
 #[test]
-fn usage_account_filter_matches_overview_and_full_details() {
+fn all_accounts_shows_summary_before_full_details() {
     let mut flow = Flow::new((140, 40));
     flow.app.go(Go::AllUsage);
     let (ticket, _) = flow.next();

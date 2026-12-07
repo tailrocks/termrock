@@ -10,11 +10,15 @@ use jackin_console::screens::Go;
 use jackin_console::sim::SimBackend;
 use jackin_console::usage_connections::{UsageAction, UsageConnections, UsageEntry, UsageUpdate};
 use jackin_console::world::{Msg, World};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 use termrock::core::id::WidgetId;
 
 struct Boundary {
     pending: Mutex<Vec<(Ticket, UsageAction)>>,
+    opened: AtomicUsize,
     sim: Arc<dyn Backend>,
 }
 impl std::fmt::Debug for Boundary {
@@ -23,6 +27,9 @@ impl std::fmt::Debug for Boundary {
     }
 }
 impl UsageConnections for Boundary {
+    fn accounts_opened(&self) {
+        self.opened.fetch_add(1, Ordering::Relaxed);
+    }
     fn has_connected_accounts(&self) -> bool {
         true
     }
@@ -65,6 +72,7 @@ fn accounts_with_usage() -> (jackin_console::app::App, Arc<Boundary>) {
     let mut world = world_for(scenario);
     let backend = Arc::new(Boundary {
         pending: Mutex::default(),
+        opened: AtomicUsize::new(0),
         sim: SimBackend::shared(),
     });
     world.backend = backend.clone();
@@ -155,6 +163,7 @@ fn keyboard_connection_shows_usage_and_ignores_a_cancelled_reply() {
     let grants = world.accounts.clone();
     let backend = Arc::new(Boundary {
         pending: Mutex::default(),
+        opened: AtomicUsize::new(0),
         sim: SimBackend::shared(),
     });
     world.backend = backend.clone();
@@ -224,6 +233,7 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
     let mut world = world_for(scenario);
     let backend = Arc::new(Boundary {
         pending: Mutex::default(),
+        opened: AtomicUsize::new(0),
         sim: SimBackend::shared(),
     });
     world.backend = backend.clone();
@@ -409,6 +419,7 @@ fn all_usage_table_groups_by_provider_wraps_and_aligns_values() {
     let mut world = world_for(scenario);
     let backend = Arc::new(Boundary {
         pending: Mutex::default(),
+        opened: AtomicUsize::new(0),
         sim: SimBackend::shared(),
     });
     world.backend = backend.clone();
@@ -554,6 +565,7 @@ fn unified_accounts_usage_routing_and_zero_bounce_hints() {
     let mut world = world_for(scenario);
     let backend = Arc::new(Boundary {
         pending: Mutex::default(),
+        opened: AtomicUsize::new(0),
         sim: SimBackend::shared(),
     });
     world.backend = backend;
@@ -628,12 +640,323 @@ fn priority_no_doubled_provider_responsive_width_and_dedup_preview() {
         !shown.contains("EXPIRING · OpenAI Platform · acct-a · OpenAI Platform"),
         "doubled provider in priority:\n{shown}"
     );
-    assert!(
-        shown.contains(full_value),
-        "value should not be truncated to 32 chars at 120 cols:\n{shown}"
+    assert_eq!(
+        shown.matches("11.83 USD · expires 11 Dec").count(),
+        2,
+        "value should appear once in list and once in deduplicated preview:\n{shown}"
     );
     assert!(shown.contains("Plan: Prepaid"), "{shown}");
     assert!(shown.contains("Captured 2m ago"), "{shown}");
+
+    let shown_100 = screen_at(&mut app, 100, 30);
+    assert!(
+        shown_100
+            .lines()
+            .any(|line| line.contains("EXPIRING · OpenAI Platform") && line.contains("11.83 USD")),
+        "left list must not drop value at 100 cols:\n{shown_100}"
+    );
+}
+
+#[test]
+fn all_clear_card_renders_when_priority_has_no_rows() {
+    use jackin_console::usage_connections::{BoardProvider, LocalProfileRow};
+    let (mut app, backend) = accounts_with_usage();
+    assert!(backend.opened.load(Ordering::Relaxed) >= 1);
+    let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
+    let mut data = empty_board(true);
+    data.summary = "No priority readings pinned".into();
+    data.providers = vec![BoardProvider {
+        id: "claude".into(),
+        name: "Claude".into(),
+        accounts: vec![UsageEntry {
+            id: "a1".into(),
+            provider: "claude".into(),
+            label: "work".into(),
+            summary: Box::default(),
+            details: vec![],
+            resets: vec![],
+            hub: None,
+            region: None,
+            device_login: false,
+            linked_profiles: vec![],
+        }],
+        unavailable_reason: None,
+    }];
+    data.local_profiles = vec![LocalProfileRow {
+        id: "c1".into(),
+        tool: "Claude Code".into(),
+        name: "default".into(),
+        path: "~/.claude".into(),
+        active: true,
+        ..Default::default()
+    }];
+    app.deliver(&Msg::UsageConnection {
+        ticket,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+    let shown = screen_at(&mut app, 100, 24);
+    assert!(shown.contains("All clear"), "{shown}");
+    assert!(shown.contains("No priority readings pinned"), "{shown}");
+    assert!(
+        shown.contains("Connected: 1 account across 1 provider"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Local profiles: 1 discovered · 1 active"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn all_accounts_renders_linked_profiles_for_single_and_multi_reading_accounts() {
+    use jackin_console::usage_connections::{BoardMetric, BoardProvider};
+    let (mut app, backend) = accounts_with_usage();
+    press(&mut app, "a");
+    let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
+    let mut data = empty_board(false);
+    data.providers = vec![BoardProvider {
+        id: "claude".into(),
+        name: "Claude".into(),
+        accounts: vec![UsageEntry {
+            id: "a1".into(),
+            provider: "claude".into(),
+            label: "work".into(),
+            summary: Box::default(),
+            details: vec![],
+            resets: vec![],
+            hub: None,
+            region: None,
+            device_login: false,
+            linked_profiles: vec!["~/.claude2 (claude2)".into()],
+        }],
+        unavailable_reason: None,
+    }];
+    let mk_metric = |metric: &str, label: &str| BoardMetric {
+        member_preferences: Vec::new(),
+        account: Some("a1".into()),
+        members: vec![],
+        provider: "claude".into(),
+        metric: metric.into(),
+        title: "work".into(),
+        label: label.into(),
+        bounded: true,
+        value: "80% left".into(),
+        exact_value: String::new(),
+        group: "Claude".into(),
+        bar: Some((20, None)),
+        severity: termrock::theme::Tone::Normal,
+        reset: None,
+        inspector: vec![],
+        details: vec![],
+        pinned: false,
+    };
+    data.rows = vec![mk_metric("session", "Session")];
+    app.deliver(&Msg::UsageConnection {
+        ticket,
+        update: UsageUpdate::Board(Box::new(data.clone())),
+    });
+    let shown_one = screen_at(&mut app, 120, 30);
+    assert!(
+        shown_one.contains("Local profiles: ~/.claude2 (claude2)"),
+        "{shown_one}"
+    );
+
+    press(&mut app, "r");
+    let (ticket_two, _) = backend.pending.lock().unwrap().pop().unwrap();
+    data.rows = vec![
+        mk_metric("session", "Session"),
+        mk_metric("weekly", "Weekly"),
+    ];
+    app.deliver(&Msg::UsageConnection {
+        ticket: ticket_two,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+    let shown_two = screen_at(&mut app, 120, 30);
+    assert_eq!(
+        shown_two
+            .matches("Local profiles: ~/.claude2 (claude2)")
+            .count(),
+        1,
+        "expected single linked-profiles line below 2 readings:\n{shown_two}"
+    );
+    assert!(
+        shown_two.contains("Session") && shown_two.contains("Weekly"),
+        "{shown_two}"
+    );
+}
+
+#[test]
+fn local_profiles_focus_reconciles_on_board_delivery_and_go_usage_resets_lens() {
+    use jackin_console::usage_connections::LocalProfileRow;
+    let (mut app, backend) = accounts_with_usage();
+    press(&mut app, "l");
+    screen(&mut app);
+    let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
+    let mut data = empty_board(false);
+    data.local_profiles = vec![
+        LocalProfileRow {
+            id: "p1".into(),
+            tool: "Claude Code".into(),
+            name: "p1".into(),
+            path: "~/.claude".into(),
+            value: "10M tok".into(),
+            ..Default::default()
+        },
+        LocalProfileRow {
+            id: "p2".into(),
+            tool: "Codex".into(),
+            name: "p2".into(),
+            path: "~/.codex".into(),
+            value: "5M tok".into(),
+            ..Default::default()
+        },
+    ];
+    app.deliver(&Msg::UsageConnection {
+        ticket,
+        update: UsageUpdate::Board(Box::new(data.clone())),
+    });
+    let first_shown = screen_at(&mut app, 120, 30);
+    assert!(first_shown.contains("Path: ~/.claude"), "{first_shown}");
+    press(&mut app, "down");
+    let shown = screen_at(&mut app, 120, 30);
+    assert!(shown.contains("Path: ~/.codex"), "{shown}");
+
+    backend.pending.lock().unwrap().clear();
+    press(&mut app, "4");
+    assert!(screen(&mut app).contains("Accounts & Usage › Execution"));
+    assert!(
+        backend
+            .pending
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, action)| !matches!(action, UsageAction::List)),
+        "entering Execution lens must not fire UsageAction::List"
+    );
+    let exec_focus = app.shell.focus.current();
+    let refresh_ticket = app.world.next_ticket();
+    app.deliver(&Msg::UsageConnection {
+        ticket: refresh_ticket,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+    assert_eq!(app.shell.focus.current(), exec_focus);
+
+    press(&mut app, "esc");
+    press(&mut app, "c");
+    assert!(
+        screen(&mut app).contains("Accounts & Usage › Execution"),
+        "Go::Accounts {{ select: None }} should keep the previous lens"
+    );
+    press(&mut app, "esc");
+    press(&mut app, "u");
+    assert!(screen(&mut app).contains("Accounts & Usage › Priority"));
+}
+
+#[test]
+fn execution_enter_when_empty_opens_add_form_and_m_does_not_bounce() {
+    let scenario = Scenario::FirstUse;
+    let mut world = world_for(scenario);
+    let backend = Arc::new(Boundary {
+        pending: Mutex::default(),
+        opened: AtomicUsize::new(0),
+        sim: SimBackend::shared(),
+    });
+    world.backend = backend.clone();
+    let mut app = app_with(scenario, world);
+    app.go(Go::Accounts { select: None });
+    backend.pending.lock().unwrap().clear();
+    press(&mut app, "4");
+    press(&mut app, "m");
+    assert!(screen(&mut app).contains("Accounts & Usage › Execution"));
+    press(&mut app, "N");
+    assert!(
+        !screen(&mut app).contains("Usage accounts"),
+        "Shift+N must not open legacy Usage accounts modal"
+    );
+    // Deliver an initial board so Board::view transitions from Loading to Rows.
+    let mut world2 = world_for(Scenario::FirstUse);
+    let backend2 = Arc::new(Boundary {
+        pending: Mutex::default(),
+        opened: AtomicUsize::new(0),
+        sim: SimBackend::shared(),
+    });
+    world2.backend = backend2.clone();
+    let mut app2 = app_with(Scenario::FirstUse, world2);
+    app2.go(Go::Accounts { select: None });
+    let (init_ticket, _) = backend2.pending.lock().unwrap().pop().unwrap();
+    app2.deliver(&Msg::UsageConnection {
+        ticket: init_ticket,
+        update: UsageUpdate::Board(Box::new(empty_board(true))),
+    });
+    press(&mut app2, "4");
+    backend2.pending.lock().unwrap().clear();
+    press(&mut app2, "n");
+    connection_form_is_open(&mut app2);
+    press(&mut app2, "esc");
+    assert!(
+        backend2
+            .pending
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, action)| matches!(action, UsageAction::Board { .. })),
+        "closing connect dialog from Execution should refresh board"
+    );
+    press(&mut app, "enter");
+    assert!(screen(&mut app).contains("New account"));
+}
+
+#[test]
+fn execution_lens_forwards_layer_open_and_background_saves() {
+    use jackin_console::world::SaveSuccess;
+
+    let (mut app, _) = accounts_with_usage();
+    press(&mut app, "4");
+    press(&mut app, "down shift+f10");
+    let menu_shown = screen(&mut app);
+    assert!(
+        !menu_shown.contains("Show usage"),
+        "managed Execution context menu must not offer Show usage bounce:\n{menu_shown}"
+    );
+    assert!(
+        termrock::shell::App::page_under_layer(&app),
+        "open Execution context menu must report layer_open() to App"
+    );
+    press(&mut app, "1");
+    assert!(
+        screen(&mut app).contains("Accounts & Usage › Execution"),
+        "lens shortcut must not switch away from Execution while context menu is open"
+    );
+
+    press(&mut app, "down shift+f10 esc");
+    assert!(
+        screen(&mut app).contains("Accounts & Usage › Execution"),
+        "Esc must close the Execution context menu without leaving the screen"
+    );
+    press(&mut app, "1");
+    assert!(screen(&mut app).contains("Accounts & Usage › Priority"));
+
+    let mut snap = jackin_console::sim::snapshot(&app.world);
+    let mut extra = snap.accounts.accounts[0].clone();
+    extra.id = "acct-bg-saved".into();
+    extra.display_name = "bg-saved-exec".into();
+    snap.accounts.accounts.push(extra);
+    let ticket = app.world.next_ticket();
+    app.deliver(&Msg::AccountsSaved {
+        ticket,
+        added: Some("acct-bg-saved".into()),
+        result: Ok(SaveSuccess {
+            snapshot: Box::new(snap),
+            warning: None,
+        }),
+    });
+
+    press(&mut app, "4");
+    let exec_shown = screen(&mut app);
+    assert!(
+        exec_shown.contains("bg-saved-exec"),
+        "AccountsSaved received while on Priority must apply to world:\n{exec_shown}"
+    );
 }
 
 #[test]

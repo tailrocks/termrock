@@ -178,6 +178,7 @@ impl UsageScreen {
         self.selected = id;
         self.all_usage = false;
         self.pending_execution = None;
+        self.lens = Lens::Priority;
         self.board.deactivate();
     }
 
@@ -868,7 +869,8 @@ impl UsageScreen {
 
 impl Page<Jackin> for UsageScreen {
     fn enter(&mut self, w: &mut World, cx: &mut Cx) {
-        if w.backend.usage_connections().is_some() {
+        if let Some(service) = w.backend.usage_connections() {
+            service.accounts_opened();
             if let Some(id) = self.pending_execution.take() {
                 self.lens = Lens::Execution;
                 self.execution.select(id);
@@ -955,6 +957,9 @@ impl Page<Jackin> for UsageScreen {
 
     fn on_key(&mut self, key: &Key, w: &mut World, cx: &mut Cx) -> Outcome {
         if w.backend.usage_connections().is_some() {
+            if self.lens == Lens::Execution && self.execution.layer_open() {
+                return self.execution.on_key(key, w, cx);
+            }
             if let Some((lens, button)) = self
                 .lens_buttons
                 .iter_mut()
@@ -971,6 +976,10 @@ impl Page<Jackin> for UsageScreen {
                 }
             }
             if key.plain() {
+                if self.lens == Lens::Execution && key.code == KeyCode::Char('n') {
+                    self.board.open_connect(w, cx);
+                    return Outcome::Changed;
+                }
                 let next_lens = match key.code {
                     KeyCode::Char('1') | KeyCode::Char('p') => Some(Lens::Priority),
                     KeyCode::Char('2') => Some(Lens::AllAccounts),
@@ -1110,9 +1119,6 @@ impl Page<Jackin> for UsageScreen {
                 Lens::Execution => self.execution.pointer(ev, w, cx),
             };
         }
-        if self.board.active() {
-            return self.board.pointer(ev, w, cx);
-        }
         if let Some(o) = scrollbar::pointer(ev, LIST, &mut self.scroll, TrackClick::Jump)
             .or_else(|| scrollbar::pointer(ev, DETAIL, &mut self.detail_scroll, TrackClick::Jump))
         {
@@ -1132,9 +1138,6 @@ impl Page<Jackin> for UsageScreen {
         w: &mut World,
         cx: &mut Cx,
     ) -> Outcome {
-        if w.backend.usage_connections().is_some() && self.lens == Lens::Execution {
-            return self.execution.on_layer_result(tag, result, w, cx);
-        }
         if tag.kind == "usage_connection" {
             if matches!(
                 result,
@@ -1143,6 +1146,9 @@ impl Page<Jackin> for UsageScreen {
                 self.board.account_closed(w);
             }
             return self.board.account.result(result, w, cx);
+        }
+        if w.backend.usage_connections().is_some() && self.lens == Lens::Execution {
+            return self.execution.on_layer_result(tag, result, w, cx);
         }
         if tag.kind == "usage_board" {
             let out = self.board.result(result, w, cx);
@@ -1154,7 +1160,17 @@ impl Page<Jackin> for UsageScreen {
     }
 
     fn on_msg(&mut self, msg: &Msg, w: &mut World, cx: &mut Cx) -> Outcome {
-        if w.backend.usage_connections().is_some() && self.lens == Lens::Execution {
+        if w.backend.usage_connections().is_some()
+            && (self.lens == Lens::Execution
+                || matches!(
+                    msg,
+                    Msg::AccountsSaved { .. }
+                        | Msg::AccountRefreshed { .. }
+                        | Msg::AccountValidated { .. }
+                        | Msg::SourceChecked { .. }
+                        | Msg::FolderProbed { .. }
+                ))
+        {
             let exec_out = self.execution.on_msg(msg, w, cx);
             if exec_out.consumed() {
                 return exec_out;
@@ -1165,7 +1181,13 @@ impl Page<Jackin> for UsageScreen {
             return Outcome::Changed;
         }
         if let Msg::UsageConnection { ticket, update } = msg {
-            let result = self.board.receive(*ticket, update, cx);
+            let result = self.board.receive_for_lens(
+                *ticket,
+                update,
+                cx,
+                self.lens == Lens::LocalProfiles,
+                self.lens == Lens::Execution,
+            );
             self.sync_board_lens();
             return if result == Outcome::Ignored {
                 self.board.account.update(*ticket, update, cx)
@@ -1248,24 +1270,13 @@ impl Page<Jackin> for UsageScreen {
             format!("broker · {}", w.clock.ago(w.last_refresh_secs))
         };
         let focused_any = ctx.interaction.focused(LIST) || ctx.interaction.focused(DETAIL);
-        let connected = w.backend.usage_connections().is_some();
-        let title = if connected {
-            "Usage"
-        } else {
-            "Usage · read-only"
-        };
-        let inner = Panel::framed(Some(title))
+        let inner = Panel::framed(Some("Usage · read-only"))
             .focused(focused_any)
             .meta(&meta)
             .render(area, buf, t);
         if w.accounts.accounts.is_empty() {
-            let e = if connected {
-                EmptyState::new("Connected account usage")
-                    .hint("p opens Priority · a opens All Usage · m opens Accounts")
-            } else {
-                EmptyState::new("No providers configured.")
-                    .hint("r refreshes · m opens Accounts to add one")
-            };
+            let e = EmptyState::new("No providers configured.")
+                .hint("r refreshes · m opens Accounts to add one");
             empty::render(inner, buf, t, &e, t.canvas);
             ctx.control(LIST, Rect::new(inner.x, inner.y, 1, 1), false);
             return;
@@ -1335,17 +1346,13 @@ impl Page<Jackin> for UsageScreen {
                 hint("Esc", "Back to list"),
             ];
         }
-        let mut hints = vec![
+        vec![
             hint("↑↓", "Move"),
             hint("Enter", "Details"),
             hint("r", "Refresh"),
             hint("m", "Manage in Accounts"),
             hint("Esc", "Close"),
-        ];
-        if w.backend.usage_connections().is_some() {
-            hints.insert(0, hint("a", "All Usage"));
-        }
-        hints
+        ]
     }
 
     fn crumb(&self, w: &World) -> String {
@@ -1360,18 +1367,45 @@ impl Page<Jackin> for UsageScreen {
 }
 
 impl Screen for UsageScreen {
+    fn layer_open(&self) -> bool {
+        self.board.active() && self.lens == Lens::Execution && self.execution.layer_open()
+    }
+
     fn form_changed(
         &mut self,
         tag: &super::LayerTag,
         form: &mut super::modals::FormDialog,
         w: &World,
     ) {
-        if w.backend.usage_connections().is_some() && self.lens == Lens::Execution {
-            self.execution.form_changed(tag, form, w);
-            return;
-        }
         if tag.kind == "usage_connection" {
             self.board.account.form_changed(form);
+            return;
+        }
+        if w.backend.usage_connections().is_some() && self.lens == Lens::Execution {
+            self.execution.form_changed(tag, form, w);
+        }
+    }
+
+    fn reply_arrives(
+        &mut self,
+        tag: &super::LayerTag,
+        form: &mut super::modals::FormDialog,
+        m: &Msg,
+    ) {
+        if self.board.active() && self.lens == Lens::Execution {
+            self.execution.reply_arrives(tag, form, m);
+        }
+    }
+
+    fn job_continues(&self, m: &Msg) -> bool {
+        self.board.active() && self.execution.job_continues(m)
+    }
+
+    fn strip_right(&self, w: &World) -> Vec<termrock::widgets::segments::Segment> {
+        if w.backend.usage_connections().is_some() && self.lens == Lens::Execution {
+            self.execution.strip_right(w)
+        } else {
+            vec![]
         }
     }
 }

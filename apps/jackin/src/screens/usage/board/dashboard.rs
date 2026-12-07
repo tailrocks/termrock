@@ -91,7 +91,10 @@ impl Default for Dashboard {
 
 impl Dashboard {
     fn value_max_width(&self) -> usize {
-        (usize::from(self.col_width) * 48 / 100).clamp(28, 54)
+        let floor = usize::from(self.col_width).saturating_sub(19);
+        (usize::from(self.col_width) * 48 / 100)
+            .clamp(28, 54)
+            .min(floor)
     }
 
     fn sync_value_widths(&mut self) {
@@ -273,9 +276,8 @@ impl Dashboard {
             .map(|entry| {
                 let reading = entry.ranked.first().map(|&index| &data.rows[index]);
                 let duplicate = labels.get(&entry.label).is_some_and(|&count| count > 1);
-                let has_provider = !entry.provider.is_empty()
-                    && (entry.label.split(" · ").any(|part| part == entry.provider)
-                        || entry.label.contains(&entry.provider));
+                let has_provider =
+                    !entry.provider.is_empty() && entry.label.contains(&entry.provider);
                 let mut label = if duplicate && !has_provider {
                     format!("{} · {}", entry.provider, entry.label)
                 } else {
@@ -479,11 +481,14 @@ impl Dashboard {
         }
         let Some(data) = data else { return };
         if self.entries.is_empty() {
-            if priority && matches!(data.summary.as_str(), "Priority" | "All Usage") {
+            if priority && !data.empty {
                 render_all_clear(data, body, buf, theme);
                 return;
             }
-            let message = if matches!(data.summary.as_str(), "Priority" | "All Usage") {
+            let message = if matches!(
+                data.summary.as_str(),
+                "Priority" | "All Usage" | "All Accounts"
+            ) {
                 "No usage readings available."
             } else {
                 &data.summary
@@ -503,12 +508,12 @@ impl Dashboard {
             }
             return;
         }
-        if body.width != self.col_width && !self.entries.is_empty() {
-            self.col_width = body.width;
-            self.sync_value_widths();
-        }
         self.list.chosen = Some(self.cursor());
         if body.height < 5 || body.width < 40 {
+            if body.width != self.col_width {
+                self.col_width = body.width;
+                self.sync_value_widths();
+            }
             self.list.render(body, buf, ctx, theme.canvas);
             return;
         }
@@ -530,6 +535,10 @@ impl Dashboard {
                 Rect::new(body.x, body.bottom() - preview_h, body.width, preview_h),
             )
         };
+        if list.width != self.col_width {
+            self.col_width = list.width;
+            self.sync_value_widths();
+        }
         let label = if priority {
             "Reading"
         } else {
@@ -666,9 +675,7 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
         let BoardMetric {
             label,
             value,
-            reset,
             severity,
-            inspector,
             ..
         } = &data.rows[index];
         let bar_width = if inner.width.saturating_sub(value_width) >= 32 {
@@ -706,56 +713,58 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
                 buf.set_string(bar_x + cell as u16, row_area.y, glyph, style);
             }
         }
-        if indices.len() == 1 {
-            let mut y = 1u16;
-            let row = &data.rows[indices[0]];
-            let mut seen: Vec<&str> = vec![label.trim(), value.trim()];
-            if !row.exact_value.trim().is_empty() {
-                seen.push(row.exact_value.trim());
+    }
+    let mut y = indices.len().min(inner.height as usize) as u16;
+    if indices.len() == 1 {
+        y = 1;
+        let row = &data.rows[indices[0]];
+        let mut seen: Vec<&str> = vec![row.label.trim(), row.value.trim()];
+        if !row.exact_value.trim().is_empty() {
+            seen.push(row.exact_value.trim());
+        }
+        if let Some(reset_text) = &row.reset
+            && !reset_text.trim().is_empty()
+            && y < inner.height
+        {
+            for part in text::wrap(reset_text, inner.width as usize) {
+                if y >= inner.height {
+                    break;
+                }
+                line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
+                y += 1;
             }
-            if let Some(reset_text) = reset
-                && !reset_text.trim().is_empty()
-                && y < inner.height
+            seen.push(reset_text.trim());
+        }
+        for detail in row.inspector.iter().chain(row.details.iter()) {
+            let trimmed = detail.trim();
+            if trimmed.is_empty()
+                || seen
+                    .iter()
+                    .any(|s| *s == trimmed || (!s.is_empty() && s.contains(trimmed)))
             {
-                for part in text::wrap(reset_text, inner.width as usize) {
-                    if y >= inner.height {
-                        break;
-                    }
-                    line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
-                    y += 1;
-                }
-                seen.push(reset_text.trim());
+                continue;
             }
-            for detail in inspector.iter().chain(row.details.iter()) {
-                let trimmed = detail.trim();
-                if trimmed.is_empty()
-                    || seen
-                        .iter()
-                        .any(|s| *s == trimmed || (!s.is_empty() && s.contains(trimmed)))
-                {
-                    continue;
+            seen.push(trimmed);
+            for part in text::wrap(detail, inner.width as usize) {
+                if y >= inner.height {
+                    break;
                 }
-                seen.push(trimmed);
-                for part in text::wrap(detail, inner.width as usize) {
-                    if y >= inner.height {
-                        break;
-                    }
-                    line(inner, y, buf, &part, theme.muted().bg(theme.surface));
-                    y += 1;
-                }
+                line(inner, y, buf, &part, theme.muted().bg(theme.surface));
+                y += 1;
             }
-        } else if let Some(account) = &entry.account {
-            let mut y = indices.len() as u16 + 1;
-            if !account.linked_profiles.is_empty() && y < inner.height {
-                let text = format!("Local profiles: {}", account.linked_profiles.join(", "));
-                for part in text::wrap(&text, inner.width as usize) {
-                    if y >= inner.height {
-                        break;
-                    }
-                    line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
-                    y += 1;
-                }
+        }
+    }
+    if let Some(account) = &entry.account
+        && !account.linked_profiles.is_empty()
+        && y < inner.height
+    {
+        let text = format!("Local profiles: {}", account.linked_profiles.join(", "));
+        for part in text::wrap(&text, inner.width as usize) {
+            if y >= inner.height {
+                break;
             }
+            line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
+            y += 1;
         }
     }
 }
@@ -828,7 +837,7 @@ impl LocalProfilesDashboard {
 
     pub(super) fn on_key(&mut self, key: &termrock::core::event::Key) -> Outcome {
         use ratatui::crossterm::event::KeyCode;
-        if self.ids.is_empty() {
+        if !key.plain() || self.ids.is_empty() {
             return Outcome::Ignored;
         }
         let max = self.ids.len().saturating_sub(1);
@@ -1094,11 +1103,19 @@ fn render_all_clear(
             );
         }
         let right_inner = Panel::card(Some("All clear")).render(right, buf, theme);
+        let status_text = if matches!(
+            data.summary.as_str(),
+            "Priority" | "All Usage" | "All Accounts"
+        ) {
+            "No expiring credits or quota warnings."
+        } else {
+            &data.summary
+        };
         line(
             right_inner,
             0,
             buf,
-            "No expiring credits or quota warnings.",
+            status_text,
             theme.secondary().bg(theme.surface),
         );
         line(

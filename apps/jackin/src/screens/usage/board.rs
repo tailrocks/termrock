@@ -470,7 +470,10 @@ impl Board {
             (None, _) | (_, View::Loading | View::Error(_)) => {}
             (Some(data), View::Actions) => {
                 let mut lines = data.notices.clone();
-                if !matches!(data.summary.as_str(), "Priority" | "All Usage") {
+                if !matches!(
+                    data.summary.as_str(),
+                    "Priority" | "All Usage" | "All Accounts"
+                ) {
                     lines.insert(0, data.summary.clone());
                 }
                 fields.push(note(lines));
@@ -754,7 +757,25 @@ impl Board {
         form
     }
 
-    pub(super) fn receive(&mut self, ticket: Ticket, update: &UsageUpdate, cx: &mut Cx) -> Outcome {
+    pub(super) fn receive_for_lens(
+        &mut self,
+        ticket: Ticket,
+        update: &UsageUpdate,
+        cx: &mut Cx,
+        is_local: bool,
+        is_execution: bool,
+    ) -> Outcome {
+        self.receive_with_focus(ticket, update, cx, is_local, is_execution)
+    }
+
+    fn receive_with_focus(
+        &mut self,
+        ticket: Ticket,
+        update: &UsageUpdate,
+        cx: &mut Cx,
+        is_local: bool,
+        is_execution: bool,
+    ) -> Outcome {
         if self.managing_account
             || self.ticket != Some(ticket)
             || !matches!(
@@ -844,16 +865,30 @@ impl Board {
             self.redraw(cx, previous_keys);
         } else if was_modal {
             cx.close();
-        } else if cx.focus.current().is_none_or(|id| {
-            let Some(data) = &self.data else {
-                return id == ID.sub("switch");
-            };
-            (id == ID.sub("switch") && previous_keys.is_none())
-                || (id == ID.sub("providers") && data.providers.is_empty())
-                || (id == ID.sub("add") && !data.empty)
-                || ([dashboard::ROWS, ID.sub("save")].contains(&id)
-                    && self.dashboard.entries.is_empty())
-        }) {
+        } else if is_local {
+            if !self.local_profiles.ids.is_empty()
+                && cx.focus.current().is_none_or(|id| {
+                    id == ID.sub("local_reload")
+                        || id == dashboard::ROWS
+                        || id == ID.sub("switch")
+                        || id == super::LIST.sub("lens_local")
+                        || id == super::LIST.sub("lens_exec")
+                })
+            {
+                cx.focus.focus(dashboard::LOCAL_ROWS);
+            }
+        } else if !is_execution
+            && cx.focus.current().is_none_or(|id| {
+                let Some(data) = &self.data else {
+                    return id == ID.sub("switch");
+                };
+                (id == ID.sub("switch") && previous_keys.is_none())
+                    || (id == ID.sub("providers") && data.providers.is_empty())
+                    || (id == ID.sub("add") && !data.empty)
+                    || ([dashboard::ROWS, ID.sub("save")].contains(&id)
+                        && self.dashboard.entries.is_empty())
+            })
+        {
             cx.focus.focus(self.dashboard.primary());
         }
         Outcome::Changed
