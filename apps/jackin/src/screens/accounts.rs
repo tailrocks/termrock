@@ -54,13 +54,7 @@ use crate::domain::usage::{Freshness, OverallSummary, QuotaStatus, QuotaWindow, 
 use crate::world::{Msg, World, job};
 
 fn usage_provider(provider: &str) -> &str {
-    if provider == "codex" {
-        return "ChatGPT / Codex";
-    }
-    crate::usage_connections::PRODUCTS
-        .iter()
-        .find(|(id, _)| *id == provider)
-        .map_or(provider, |(_, label)| *label)
+    crate::usage_connections::product_label(provider)
 }
 
 fn usage_product(surface: UsageSurface) -> &'static str {
@@ -352,47 +346,8 @@ impl AccountsScreen {
             .as_ref()
             .map(|f| f.to_lowercase())
             .filter(|f| !f.is_empty());
-        if w.backend.usage_connections().is_some() {
-            rows.push(Row {
-                sel: Sel::UsageAccounts,
-                depth: 0,
-                star: false,
-                label: "Usage accounts".into(),
-                health: None,
-                meta: RowMeta::plain(self.inventory.row_status()),
-                meta_tone: Tone::Muted,
-                faint: false,
-                expandable: false,
-                expanded: false,
-            });
-            for entry in self.inventory.entries.iter().filter(|entry| {
-                q.as_ref().is_none_or(|query| {
-                    entry.label.to_lowercase().contains(query)
-                        || usage_provider(&entry.provider)
-                            .to_lowercase()
-                            .contains(query)
-                        || entry
-                            .summary
-                            .iter()
-                            .chain(&entry.details)
-                            .any(|line| line.to_lowercase().contains(query))
-                })
-            }) {
-                rows.push(Row {
-                    sel: Sel::UsageAccount(entry.id.clone()),
-                    depth: 1,
-                    star: false,
-                    label: entry.label.clone(),
-                    health: None,
-                    meta: RowMeta::plain(usage_provider(&entry.provider)),
-                    meta_tone: Tone::Secondary,
-                    faint: false,
-                    expandable: false,
-                    expanded: false,
-                });
-            }
-        }
-        if w.backend.usage_connections().is_some() {
+        let managed = w.backend.usage_connections().is_some();
+        if managed {
             rows.push(Row {
                 sel: Sel::ExecutionAccounts,
                 depth: 0,
@@ -426,7 +381,7 @@ impl AccountsScreen {
                 })
                 .collect();
             if surface == UsageSurface::Unsupported {
-                if q.is_none() {
+                if !managed && q.is_none() {
                     rows.push(Row {
                         sel: Sel::Provider(surface),
                         depth: 0,
@@ -448,7 +403,7 @@ impl AccountsScreen {
                         .provider()
                         .is_some_and(|p| p.agent().is_some_and(|a| a.registerable())))
             {
-                if q.is_none() {
+                if !managed && q.is_none() {
                     rows.push(Row {
                         sel: Sel::Provider(surface),
                         depth: 0,
@@ -1563,18 +1518,32 @@ impl AccountsScreen {
                 mk("refresh", "Refresh provider", ButtonKind::Secondary),
                 mk("add", "Add account…", ButtonKind::Secondary),
             ],
-            Sel::Overview | Sel::ExecutionAccounts => vec![
-                mk(
-                    "refresh",
-                    if w.backend.usage_connections().is_some() {
-                        "Refresh execution"
-                    } else {
-                        "Refresh all"
-                    },
-                    ButtonKind::Secondary,
-                ),
-                mk("add", "Add account…", ButtonKind::Secondary),
-            ],
+            Sel::Overview | Sel::ExecutionAccounts => {
+                if w.backend.usage_connections().is_some() && w.accounts.accounts.is_empty() {
+                    vec![mk("add", "Add execution account…", ButtonKind::Primary)]
+                } else {
+                    vec![
+                        mk(
+                            "refresh",
+                            if w.backend.usage_connections().is_some() {
+                                "Refresh execution"
+                            } else {
+                                "Refresh all"
+                            },
+                            ButtonKind::Secondary,
+                        ),
+                        mk(
+                            "add",
+                            if w.backend.usage_connections().is_some() {
+                                "Add execution account…"
+                            } else {
+                                "Add account…"
+                            },
+                            ButtonKind::Secondary,
+                        ),
+                    ]
+                }
+            }
             Sel::UsageAccounts => vec![mk(
                 "list_usage",
                 "View usage accounts…",
@@ -1593,20 +1562,9 @@ impl AccountsScreen {
             }
             Sel::Add => vec![mk("add", "Add account…", ButtonKind::Primary)],
         };
-        if w.backend.usage_connections().is_some() {
-            self.actions.retain(|button| {
-                (button.id != INSPECTOR.sub("add") || matches!(self.selected, Sel::Add))
-                    && button.id != INSPECTOR.sub("list_usage")
-            });
+        if w.backend.usage_connections().is_some() && matches!(self.selected, Sel::Add) {
             self.actions
-                .push(mk("all_usage", "All usage", ButtonKind::Secondary));
-            self.actions.push(mk(
-                "connect_usage",
-                "Add usage account…",
-                ButtonKind::Secondary,
-            ));
-            self.actions
-                .push(mk("list_usage", "Usage accounts…", ButtonKind::Secondary));
+                .retain(|button| button.id == INSPECTOR.sub("add"));
         }
     }
 
@@ -1706,18 +1664,28 @@ impl AccountsScreen {
                 } else {
                     item("Set default", "Space")
                 };
-                (
-                    a.display_name.clone(),
-                    vec![
-                        (item("Refresh", "r"), "refresh"),
-                        (item("Validate", "v"), "validate"),
-                        (item("Show usage", "m").separator(), "usage"),
-                        (edit, "edit"),
-                        (default, "default"),
-                        (toggle.separator(), "toggle"),
-                        (gate(item("Remove…", "d")).danger(), "remove"),
-                    ],
-                )
+                let managed = w.backend.usage_connections().is_some();
+                let mut items = vec![
+                    (item("Refresh", "r"), "refresh"),
+                    (
+                        if managed {
+                            item("Validate", "v").separator()
+                        } else {
+                            item("Validate", "v")
+                        },
+                        "validate",
+                    ),
+                ];
+                if !managed {
+                    items.push((item("Show usage", "m").separator(), "usage"));
+                }
+                items.extend([
+                    (edit, "edit"),
+                    (default, "default"),
+                    (toggle.separator(), "toggle"),
+                    (gate(item("Remove…", "d")).danger(), "remove"),
+                ]);
+                (a.display_name.clone(), items)
             }
             Sel::Provider(s) => {
                 let expandable = self.rows.iter().any(|r| r.sel == *sel && r.expandable);
@@ -1998,14 +1966,30 @@ impl AccountsScreen {
                 }
             }
             Sel::Overview | Sel::ExecutionAccounts => {
-                if managed && matches!(self.selected, Sel::Overview) {
-                    lines.push(Line::Heading("Usage accounts".into(), self.inventory.status()));
-                    lines.push(Line::Text("Select Usage accounts to browse connected identities.".into(), Tone::Muted));
-                    lines.push(Line::Blank);
-                }
                 if managed && w.accounts.accounts.is_empty() {
-                    lines.push(Line::Text("No execution accounts configured.".into(), Tone::Secondary));
-                    return (if matches!(self.selected, Sel::ExecutionAccounts) { "Execution accounts".into() } else { "Overview".into() }, format!("{} · 0 execution", self.inventory.count_caption()), lines);
+                    lines.push(Line::Heading(
+                        "OpenShell gateway execution accounts".into(),
+                        "0 configured".into(),
+                    ));
+                    lines.push(Line::Text(
+                        "Execution accounts bind OpenShell gateway sandboxes to provider credentials (1Password, local folder, or API key).".into(),
+                        Tone::Secondary,
+                    ));
+                    lines.push(Line::Blank);
+                    lines.push(Line::Text(
+                        "Host usage connections and local CLI profiles are managed in All Accounts and Local Profiles.".into(),
+                        Tone::Muted,
+                    ));
+                    lines.push(Line::Blank);
+                    lines.push(Line::Text(
+                        "Press Enter or A to register an execution account.".into(),
+                        Tone::Muted,
+                    ));
+                    return (
+                        "Execution accounts".into(),
+                        "0 execution".into(),
+                        lines,
+                    );
                 }
                 let s = OverallSummary::compute(&w.accounts.accounts);
                 lines.push(Line::PropSpans(if managed { "Execution health".into() } else { "Health".into() }, super::health_spans(&s)));
@@ -2685,7 +2669,6 @@ impl Page<Jackin> for AccountsScreen {
     fn enter(&mut self, w: &mut World, cx: &mut Cx) {
         if let Some(service) = w.backend.usage_connections() {
             service.accounts_opened();
-            self.inventory.load(w);
         }
         self.ensure_rows(w);
         self.md.close_drawer(cx.focus);
@@ -2843,14 +2826,6 @@ impl Page<Jackin> for AccountsScreen {
         let action_focus = self.actions.iter().position(|b| Some(b.id) == focus);
         if action_focus.is_none() {
             match key.code {
-                KeyCode::Char('n') if key.plain() && w.backend.usage_connections().is_some() => {
-                    self.open_add(w, cx);
-                    return Outcome::Changed;
-                }
-                KeyCode::Char('N') if w.backend.usage_connections().is_some() => {
-                    self.connections.list(w, cx);
-                    return Outcome::Changed;
-                }
                 KeyCode::Char('a') if key.plain() => {
                     self.open_form(None, w, cx);
                     return Outcome::Changed;
@@ -2904,7 +2879,7 @@ impl Page<Jackin> for AccountsScreen {
                         return Outcome::Changed;
                     }
                 }
-                KeyCode::Char('m') if key.plain() => {
+                KeyCode::Char('m') if key.plain() && w.backend.usage_connections().is_none() => {
                     let sel = match &self.selected {
                         Sel::Account(id) => Some(id.clone()),
                         _ => None,
@@ -2994,6 +2969,12 @@ impl Page<Jackin> for AccountsScreen {
                 KeyCode::Enter => {
                     match self.selected.clone() {
                         Sel::Add => self.open_form(None, w, cx),
+                        Sel::Overview | Sel::ExecutionAccounts
+                            if w.backend.usage_connections().is_some()
+                                && w.accounts.accounts.is_empty() =>
+                        {
+                            self.open_form(None, w, cx);
+                        }
                         Sel::UsageAccounts => self.connections.list(w, cx),
                         Sel::UsageAccount(_) => {
                             return self.fire("view_usage", w, cx);
@@ -3384,8 +3365,7 @@ impl Page<Jackin> for AccountsScreen {
             Sel::Add => v.push(hint("Enter", "Add account…")),
         }
         if w.backend.usage_connections().is_some() {
-            v.push(hint("n", "Add usage account"));
-            v.push(hint("N", "Usage accounts"));
+            v.push(hint("n", "Connect…"));
         }
         v.push(hint(
             "a",
@@ -3396,7 +3376,9 @@ impl Page<Jackin> for AccountsScreen {
             },
         ));
         v.push(hint("/", "Filter"));
-        v.push(hint("m", "Usage"));
+        if w.backend.usage_connections().is_none() {
+            v.push(hint("m", "Usage"));
+        }
         v.push(hint("Esc", "Back"));
         v
     }

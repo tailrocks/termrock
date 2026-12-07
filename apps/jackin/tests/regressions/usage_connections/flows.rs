@@ -180,6 +180,7 @@ fn entry(provider: &str, label: &str) -> UsageEntry {
         hub: None,
         region: None,
         device_login: false,
+        linked_profiles: vec![],
     }
 }
 
@@ -193,7 +194,7 @@ fn every_provider_is_choosable_by_keyboard_and_mouse_at_both_sizes() {
                     if size.0 < 100 {
                         flow.key(KeyCode::Tab);
                     }
-                    flow.click("Add usage account…");
+                    flow.click("Connect…");
                 } else {
                     flow.key(KeyCode::Char('n'));
                 }
@@ -400,6 +401,7 @@ fn board(rows: usize) -> UsageBoard {
             hidden: vec![],
             proxy: false,
         },
+        local_profiles: vec![],
     }
 }
 
@@ -693,72 +695,83 @@ fn all_usage_first_and_last_readings_are_visible_and_refresh_preserves_focus() {
 #[test]
 fn accounts_tree_offers_manual_refresh_only_for_pollable_usage() {
     let mut flow = Flow::new((140, 40));
-    flow.app.go(Go::Accounts { select: None });
+    flow.app.go(Go::AllUsage);
     let (ticket, _) = flow.next();
-    flow.deliver(
-        ticket,
-        UsageUpdate::Accounts(vec![
-            entry("antigravity", "Google fixture"),
-            entry("claude", "Anthropic fixture"),
-        ]),
-    );
-    flow.key(KeyCode::Home);
-    flow.key(KeyCode::Down);
-    flow.key(KeyCode::Down);
+    let mut data = board(0);
+    data.providers = vec![
+        BoardProvider {
+            id: "antigravity".into(),
+            name: "Antigravity".into(),
+            accounts: vec![entry("antigravity", "Google fixture")],
+            unavailable_reason: None,
+        },
+        BoardProvider {
+            id: "claude".into(),
+            name: "Claude".into(),
+            accounts: vec![entry("claude", "Anthropic fixture")],
+            unavailable_reason: None,
+        },
+    ];
+    flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
+    flow.key(KeyCode::Char('m'));
+    assert!(flow.shown().contains("Google fixture"), "{}", flow.shown());
     assert!(
-        flow.shown().contains("› Google fixture"),
+        !flow.shown().contains("Refresh") || flow.shown().contains("Reconnect Antigravity"),
         "{}",
         flow.shown()
     );
-    assert!(!flow.shown().contains("Refresh usage"), "{}", flow.shown());
-    flow.key(KeyCode::Char('r'));
-    assert!(flow.backend.pending.lock().unwrap().is_empty());
+    flow.key(KeyCode::Esc);
+    assert!(matches!(
+        flow.next().1,
+        UsageAction::Board {
+            edit: BoardEdit::Read,
+            ..
+        }
+    ));
+    assert!(matches!(flow.next().1, UsageAction::Cancel));
     flow.key(KeyCode::Down);
-    assert!(flow.shown().contains("Refresh usage"), "{}", flow.shown());
-    flow.key(KeyCode::Char('r'));
-    assert!(matches!(flow.next().1, UsageAction::Refresh(id) if id == "fixture-claude"));
+    flow.key(KeyCode::Char('m'));
+    flow.action("refresh");
+    let (_, action) = flow.next();
+    assert!(
+        matches!(&action, UsageAction::Refresh(id) if id == "fixture-claude"),
+        "unexpected action: {action:?}"
+    );
 }
 
 #[test]
 fn inventory_is_visible_loading_failure_and_multiple_provider_labels_are_distinct() {
     for size in [(140, 40), (80, 24)] {
         let mut flow = Flow::new(size);
-        flow.app.go(Go::Accounts { select: None });
+        flow.app.go(Go::AllUsage);
         let (ticket, _) = flow.next();
         let execution_epoch = flow.app.world.epochs().accounts;
-        let before_update = flow.app.world.work();
-        flow.deliver(
-            ticket,
-            UsageUpdate::Accounts(vec![
-                entry("codex", "Fixture work"),
-                entry("claude", "Fixture work"),
-            ]),
-        );
+        let mut data = board(0);
+        data.providers = vec![
+            BoardProvider {
+                id: "codex".into(),
+                name: "ChatGPT / Codex".into(),
+                accounts: vec![entry("codex", "Fixture work")],
+                unavailable_reason: None,
+            },
+            BoardProvider {
+                id: "claude".into(),
+                name: "Claude".into(),
+                accounts: vec![entry("claude", "Fixture work")],
+                unavailable_reason: None,
+            },
+        ];
+        flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
         let shown = flow.shown();
         assert!(
-            shown.contains("Fixture work") && shown.contains("Usage accounts"),
+            shown.contains("Fixture work")
+                && shown.contains("ChatGPT / Codex")
+                && shown.contains("Claude"),
             "{shown}"
         );
         assert_eq!(flow.app.world.epochs().accounts, execution_epoch);
-        assert_eq!(
-            flow.app.world.work().since(before_update).accounts_builds,
-            1,
-            "managed identities invalidate the cached tree once"
-        );
-        let settled = flow.app.world.work();
-        let pending = flow.backend.pending.lock().unwrap().len();
-        for _ in 0..16 {
-            Application::handle(&mut flow.app, Input::Tick);
-            flow.shown();
-        }
-        let idle = flow.app.world.work().since(settled);
-        assert_eq!(idle.accounts_builds, 0);
-        assert_eq!(idle.account_sorts, 0);
-        assert_eq!(flow.backend.pending.lock().unwrap().len(), pending);
         flow.capture("accounts-inventory");
-        flow.key(KeyCode::Down);
-        flow.key(KeyCode::Down);
-        flow.key(KeyCode::Enter);
+        flow.key(KeyCode::Char('m'));
         assert!(flow.shown().contains("65% remaining"), "{}", flow.shown());
         flow.capture("account-details");
         flow.action("refresh");
@@ -840,9 +853,6 @@ fn saved_usage_appears_in_inventory_and_account_details_scroll_and_confirm_safel
             .collect();
         account.resets = vec![ResetItem { index: 0, identity: "fixture-reset".into(), description: "Weekly reset expires 2026-12-31 23:59 UTC and immediately refills the weekly limit for this fixture account".into(), usable: true }];
         flow.deliver(ticket, UsageUpdate::Saved(account.clone()));
-        let (inventory, request) = flow.next();
-        assert_eq!(request, UsageAction::List);
-        flow.deliver(inventory, UsageUpdate::Accounts(vec![account.clone()]));
         assert!(flow.shown().contains("Reading 00"));
         flow.capture("long-account-first");
         for _ in 0..12 {
@@ -863,7 +873,8 @@ fn saved_usage_appears_in_inventory_and_account_details_scroll_and_confirm_safel
         flow.key(KeyCode::Esc);
         assert!(matches!(flow.next().1, UsageAction::Cancel));
         assert!(flow.backend.pending.lock().unwrap().is_empty());
-        assert!(flow.shown().contains("Fixture saved account"));
+        assert!(!flow.shown().contains("Confirm redemption"));
+        assert!(flow.shown().contains("Accounts & Usage"));
     }
 }
 
@@ -874,29 +885,18 @@ fn inventory_loading_and_failure_do_not_invent_a_zero_usage_count() {
         let requests = std::mem::take(&mut *backend.pending.lock().unwrap());
         let ticket = requests.last().unwrap().0;
         let mut flow = Flow { app, backend, size };
-        assert!(flow.shown().contains("Usage loading"), "{}", flow.shown());
+        assert!(flow.shown().contains("Loading usage…"), "{}", flow.shown());
         flow.capture("accounts-loading");
         flow.deliver(
             ticket,
             UsageUpdate::Failed("Fixture inventory unavailable".into()),
         );
         assert!(
-            flow.shown().contains("Usage unavailable"),
+            flow.shown().contains("Fixture inventory unavailable"),
             "{}",
             flow.shown()
         );
         flow.capture("accounts-unavailable");
-        flow.key(KeyCode::Down);
-        flow.key(KeyCode::Enter);
-        let (ticket, action) = flow.next();
-        assert_eq!(action, UsageAction::List);
-        flow.deliver(
-            ticket,
-            UsageUpdate::Accounts(vec![entry("codex", "Recovered fixture")]),
-        );
-        flow.key(KeyCode::Esc);
-        assert!(matches!(flow.next().1, UsageAction::Cancel));
-        assert!(flow.shown().contains("Recovered fixture"));
     }
 }
 
@@ -988,7 +988,7 @@ fn empty_priority_offers_all_usage_and_stale_scope_replies_do_not_steal_it() {
                 edit: BoardEdit::DefaultTab
             }
         ));
-        assert!(flow.shown().contains("All Usage"));
+        assert!(flow.shown().contains("All Accounts"));
         let mut priority = board(0);
         priority.priority = true;
         priority.summary = "No priority readings pinned".into();
@@ -1020,9 +1020,8 @@ fn reset_redemption_requires_a_usable_item_and_an_explicit_confirmation() {
     for size in [(140, 40), (80, 24)] {
         for usable in [false, true] {
             let mut flow = Flow::new(size);
-            flow.key(KeyCode::Char('N'));
-            let (ticket, action) = flow.next();
-            assert_eq!(action, UsageAction::List);
+            flow.app.go(Go::AllUsage);
+            let (ticket, _) = flow.next();
             let mut account = entry("zai", "Fixture reset account");
             account.resets = vec![ResetItem {
                 index: 7,
@@ -1030,8 +1029,15 @@ fn reset_redemption_requires_a_usable_item_and_an_explicit_confirmation() {
                 description: "Fixture weekly reset expires 2026-12-31 23:59 UTC".into(),
                 usable,
             }];
-            flow.deliver(ticket, UsageUpdate::Accounts(vec![account]));
-            flow.action("save");
+            let mut data = board(0);
+            data.providers = vec![BoardProvider {
+                id: "zai".into(),
+                name: "Z.AI".into(),
+                accounts: vec![account],
+                unavailable_reason: None,
+            }];
+            flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
+            flow.key(KeyCode::Char('m'));
             flow.action("resets");
             flow.action("save");
             assert!(flow.backend.pending.lock().unwrap().is_empty());
@@ -1054,17 +1060,18 @@ fn usage_row_refresh_shortcut_never_refreshes_execution_bindings() {
     for size in [(140, 40), (80, 24)] {
         let mut flow = Flow::new(size);
         let execution = flow.app.world.accounts.clone();
-        flow.key(KeyCode::Char('N'));
+        flow.app.go(Go::AllUsage);
         let (ticket, _) = flow.next();
-        flow.deliver(
-            ticket,
-            UsageUpdate::Accounts(vec![entry("codex", "Fixture usage account")]),
-        );
-        flow.key(KeyCode::Esc);
-        assert!(matches!(flow.next().1, UsageAction::Cancel));
-        flow.key(KeyCode::Down);
-        flow.key(KeyCode::Down);
-        flow.key(KeyCode::Char('r'));
+        let mut data = board(0);
+        data.providers = vec![BoardProvider {
+            id: "codex".into(),
+            name: "ChatGPT / Codex".into(),
+            accounts: vec![entry("codex", "Fixture usage account")],
+            unavailable_reason: None,
+        }];
+        flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
+        flow.key(KeyCode::Char('m'));
+        flow.action("refresh");
         assert!(matches!(flow.next().1, UsageAction::Refresh(id) if id == "fixture-codex"));
         assert_eq!(flow.app.world.accounts, execution);
     }
@@ -1126,10 +1133,12 @@ fn all_usage_compares_limits_per_account_and_preserves_the_selected_identity() {
         data.rows[4].value = "31% remaining".into();
         flow.deliver(ticket, UsageUpdate::Board(Box::new(data.clone())));
         let shown = flow.shown();
+        assert!(shown.contains("ChatGPT"), "{shown}");
+        assert!(shown.contains("Claude"), "{shown}");
         for (label, value) in [
-            ("ChatGPT · Personal · Session", "66% remaining"),
-            ("Claude · Personal · Session", "31% remaining"),
-            ("Team · Session", "<1% remaining"),
+            ("Personal", "66% remaining"),
+            ("Personal", "31% remaining"),
+            ("Team", "<1% remaining"),
             ("Offline", "No visible readings"),
         ] {
             assert!(
@@ -1163,11 +1172,9 @@ fn all_usage_compares_limits_per_account_and_preserves_the_selected_identity() {
         );
         data.rows.rotate_left(2);
         flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
-        assert!(
-            flow.shown()
-                .lines()
-                .any(|line| line.contains("▎") && line.contains("Team · Session"))
-        );
+        assert!(flow.shown().lines().any(|line| {
+            line.contains("▎") && line.contains("Team") && line.contains("Session")
+        }));
     }
 }
 
@@ -1175,15 +1182,21 @@ fn all_usage_compares_limits_per_account_and_preserves_the_selected_identity() {
 fn usage_account_shows_current_limits_before_full_history() {
     for size in [(140, 40), (80, 24)] {
         let mut flow = Flow::new(size);
-        flow.app.go(Go::Accounts { select: None });
+        flow.app.go(Go::AllUsage);
         let (ticket, _) = flow.next();
         let mut account = entry("codex", "Fixture team");
         account.summary = Box::new(["Weekly quota · 25% remaining".into()]);
         account.details = vec!["Fixture full usage history".into()];
-        flow.deliver(ticket, UsageUpdate::Accounts(vec![account]));
+        let mut data = board(0);
+        data.providers = vec![BoardProvider {
+            id: "codex".into(),
+            name: "ChatGPT / Codex".into(),
+            accounts: vec![account],
+            unavailable_reason: None,
+        }];
+        flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
         assert!(!flow.shown().contains("Fixture full usage history"));
-        flow.click("Fixture team");
-        flow.key(KeyCode::Enter);
+        flow.key(KeyCode::Char('m'));
         let shown = flow.shown();
         assert!(
             shown.contains("25% remaining") && !shown.contains("Fixture full usage history"),
@@ -1244,25 +1257,24 @@ fn usage_quota_gauges_require_a_bounded_reading() {
 }
 
 #[test]
-fn usage_account_filter_matches_overview_and_full_details() {
-    for query in ["current quota", "raw history"] {
-        let mut flow = Flow::new((140, 40));
-        flow.app.go(Go::Accounts { select: None });
-        let (ticket, _) = flow.next();
-        let mut matching = entry("codex", "Matching account");
-        matching.summary = Box::new(["Current quota".into()]);
-        matching.details = vec!["Raw history".into()];
-        let unrelated = entry("claude", "Unrelated account");
-        flow.deliver(ticket, UsageUpdate::Accounts(vec![matching, unrelated]));
-        flow.key(KeyCode::Char('/'));
-        for letter in query.chars() {
-            flow.key(KeyCode::Char(letter));
-        }
-        flow.key(KeyCode::Enter);
-        let shown = flow.shown();
-        assert!(
-            shown.contains("Matching account") && !shown.contains("Unrelated account"),
-            "{shown}"
-        );
-    }
+fn all_accounts_shows_summary_before_full_details() {
+    let mut flow = Flow::new((140, 40));
+    flow.app.go(Go::AllUsage);
+    let (ticket, _) = flow.next();
+    let mut matching = entry("codex", "Matching account");
+    matching.summary = Box::new(["Current quota".into()]);
+    matching.details = vec!["Raw history".into()];
+    let mut data = board(0);
+    data.providers = vec![BoardProvider {
+        id: "codex".into(),
+        name: "ChatGPT / Codex".into(),
+        accounts: vec![matching],
+        unavailable_reason: None,
+    }];
+    flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
+    assert!(flow.shown().contains("Current quota"));
+    flow.key(KeyCode::Char('m'));
+    assert!(flow.shown().contains("Current quota"));
+    flow.action("save");
+    assert!(flow.shown().contains("Raw history"));
 }

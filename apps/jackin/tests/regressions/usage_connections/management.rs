@@ -14,19 +14,34 @@ fn sample_account(hub: Option<&str>) -> UsageEntry {
         hub: hub.map(str::to_owned),
         region: Some("cn".into()),
         device_login: true,
+        linked_profiles: vec![],
     }
 }
 
 fn inspect(row: UsageEntry) -> (jackin_console::app::App, Arc<Boundary>) {
     let (mut app, backend) = accounts_with_usage();
-    press(&mut app, "N");
+    press(&mut app, "a");
     let (ticket, action) = backend.pending.lock().unwrap().pop().unwrap();
-    assert_eq!(action, UsageAction::List);
+    assert!(matches!(
+        action,
+        UsageAction::Board {
+            priority: false,
+            ..
+        }
+    ));
+    let mut data = empty_board(false);
+    data.providers
+        .push(jackin_console::usage_connections::BoardProvider {
+            id: row.provider.clone(),
+            name: "Kimi".into(),
+            accounts: vec![row],
+            unavailable_reason: None,
+        });
     app.deliver(&Msg::UsageConnection {
         ticket,
-        update: UsageUpdate::Accounts(vec![row]),
+        update: UsageUpdate::Board(Box::new(data)),
     });
-    activate(&mut app, FORM, "save");
+    press(&mut app, "m");
     (app, backend)
 }
 

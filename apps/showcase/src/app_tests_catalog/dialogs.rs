@@ -271,6 +271,18 @@ fn leave_guard_flow() {
         "Ctrl+C copies while text is selected"
     );
     assert_eq!(keys.classify(&ctrl('q'), plain), Some(LeaveKey::Quit));
+    let no_cmd = QuitKeys::DEFAULT.cmd_q(false);
+    assert_eq!(
+        no_cmd.classify(
+            &Key {
+                code: KeyCode::Char('q'),
+                mods: KeyModifiers::SUPER
+            },
+            plain
+        ),
+        None,
+        "Cmd+Q is configurable off"
+    );
     assert_eq!(
         keys.classify(&key(KeyCode::Char('q')), plain),
         Some(LeaveKey::Quit)

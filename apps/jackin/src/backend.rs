@@ -497,6 +497,8 @@ pub enum Effect {
 /// `Backend::settle` when the reply falls due, so the reply is computed from
 /// the world as it is then and not as it was when the effect started.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// `Msg` carries `UsageUpdate::Saved(UsageEntry)` unboxed for API compatibility with `jackin-tui`.
+#[allow(clippy::large_enum_variant)]
 pub enum Reply {
     Ready(Msg),
     Settle,

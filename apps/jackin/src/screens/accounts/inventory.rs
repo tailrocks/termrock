@@ -73,6 +73,7 @@ impl Inventory {
         }
     }
 
+    #[allow(dead_code)]
     pub fn row_status(&self) -> String {
         if self.error.is_some() {
             "Unavailable".into()
