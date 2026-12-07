@@ -941,7 +941,7 @@ impl App {
         )
     }
 
-    fn build_host_menu(route: Route, world: &World) -> Menus<HostCmd> {
+    pub(crate) fn build_host_menu(route: Route, world: &World) -> Menus<HostCmd> {
         use HostCmd::{Press, Quit};
         let k = |c: char| Press(plain(KeyCode::Char(c)));
         let mut file: Vec<(MenuItem, HostCmd)> = match route {
@@ -2759,7 +2759,7 @@ impl PointerHost for App {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostCmd {
+pub(crate) enum HostCmd {
     Manager,
 
     Accounts,
@@ -2967,57 +2967,5 @@ impl shell::KeyHost for App {
 
     fn note(&mut self, text: &str) {
         self.set_status(text, Tone::Secondary);
-    }
-}
-
-#[cfg(all(test, feature = "demo"))]
-mod tests {
-    use super::*;
-    use crate::fixtures::{Scenario, world_for};
-
-    #[test]
-    fn file_menu_ends_with_quit_jackin_after_separator_on_host_routes() {
-        let world = world_for(Scenario::AccountsMixed);
-        let shortcut = if cfg!(target_os = "macos") {
-            "Cmd+Q"
-        } else {
-            "Ctrl+Q"
-        };
-        for route in [
-            Route::Usage,
-            Route::Manager,
-            Route::Accounts,
-            Route::Roles,
-            Route::Doctor,
-        ] {
-            let menus = App::build_host_menu(route, &world);
-            let items = menus.items(0);
-            let last = items.last().expect("file menu items");
-            assert_eq!(last.item.label, "Quit jackin", "route {route:?}");
-            assert_eq!(last.shortcut.as_deref(), Some(shortcut), "route {route:?}");
-            assert!(
-                items[items.len() - 2].separator_after,
-                "route {route:?}: separator before Quit"
-            );
-            assert_eq!(
-                menus.get(0, items.len() - 1),
-                Some(HostCmd::Quit),
-                "route {route:?}"
-            );
-            let golden: Vec<String> = items
-                .iter()
-                .map(|item| {
-                    format!(
-                        "{}{}",
-                        item.item.label,
-                        if item.separator_after { " |" } else { "" }
-                    )
-                })
-                .collect();
-            assert!(
-                golden.join("\n").ends_with("Quit jackin"),
-                "route {route:?}: {golden:?}"
-            );
-        }
     }
 }
