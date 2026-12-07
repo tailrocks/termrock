@@ -1,0 +1,476 @@
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
+
+use termrock_core::id::{ItemKey, Part, PartRef, WidgetId};
+use termrock_core::intent::Phase;
+use termrock_core::pointer::{PointerEvent, scroll_input};
+use termrock_core::response::Response;
+use termrock_core::scroll::{ScrollPane, Scrollable};
+use termrock_runtime::ctx::RenderCtx;
+use termrock_text::cells as text;
+use termrock_theme::Tone;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupedRow {
+    pub group: String,
+    pub cells: Vec<String>,
+    pub value: String,
+    pub value_tone: Tone,
+}
+
+impl GroupedRow {
+    pub fn new(
+        group: impl Into<String>,
+        cells: Vec<String>,
+        value: impl Into<String>,
+        value_tone: Tone,
+    ) -> Self {
+        Self {
+            group: group.into(),
+            cells,
+            value: value.into(),
+            value_tone,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GroupedTable {
+    pub id: WidgetId,
+    pub cursor: usize,
+    pub scroll: ScrollPane,
+    pub headings: Vec<String>,
+    pub rows: Vec<GroupedRow>,
+    revealed_cursor: Option<usize>,
+}
+
+impl GroupedTable {
+    pub fn new(id: WidgetId, headings: Vec<String>) -> Self {
+        Self {
+            id,
+            cursor: 0,
+            scroll: ScrollPane::default(),
+            headings,
+            rows: Vec::new(),
+            revealed_cursor: None,
+        }
+    }
+
+    pub fn set_rows(&mut self, rows: Vec<GroupedRow>) {
+        self.rows = rows;
+        if self.cursor >= self.rows.len() {
+            self.cursor = self.rows.len().saturating_sub(1);
+        }
+        self.revealed_cursor = None;
+    }
+
+    pub fn pointer(&mut self, ev: &PointerEvent) -> Response<()> {
+        if let Some(r) = scroll_input(self, ev) {
+            return r;
+        }
+        if ev.is(Phase::Click)
+            && let Some(index) = ev.index_of(Part::ROW)
+            && index < self.rows.len()
+        {
+            self.cursor = index;
+            return Response::changed();
+        }
+        Response::ignored()
+    }
+
+    fn layout(&self, total: usize) -> (Vec<usize>, usize) {
+        let wrap_cols = self.headings.len().saturating_sub(1);
+        let value_heading = self.headings.last().map_or("", String::as_str);
+        let value_nat = self
+            .rows
+            .iter()
+            .map(|r| text::width(&r.value))
+            .max()
+            .unwrap_or(0)
+            .max(text::width(value_heading))
+            .max(1);
+        let value_w = value_nat.min(total.saturating_sub(10).max(1)).max(1);
+        if wrap_cols == 0 {
+            return (Vec::new(), value_w);
+        }
+        let left_w = total.saturating_sub(value_w + 2).max(8);
+        let nats: Vec<usize> = (0..wrap_cols)
+            .map(|col| {
+                let heading_w = text::width(&self.headings[col]);
+                self.rows
+                    .iter()
+                    .map(|r| r.cells.get(col).map_or(0, |c| text::width(c)))
+                    .max()
+                    .unwrap_or(1)
+                    .max(heading_w)
+                    .max(1)
+            })
+            .collect();
+        let gaps = 2 * wrap_cols.saturating_sub(1);
+        let widths = if nats.iter().sum::<usize>() + gaps <= left_w {
+            nats
+        } else {
+            let avail = left_w.saturating_sub(gaps).max(wrap_cols * 4);
+            let sum: usize = nats.iter().sum();
+            let mut out: Vec<usize> = nats
+                .iter()
+                .map(|n| (avail * n / sum.max(1)).clamp(4.min(avail), avail))
+                .collect();
+            // Keep the sum within avail by trimming the widest column.
+            while out.iter().sum::<usize>() > avail {
+                let Some((i, _)) = out.iter().enumerate().max_by_key(|(_, w)| **w) else {
+                    break;
+                };
+                if out[i] <= 4 {
+                    break;
+                }
+                out[i] -= 1;
+            }
+            let _ = &mut out;
+            out
+        };
+        (widths, value_w)
+    }
+
+    pub fn render(&mut self, area: Rect, buf: &mut Buffer, ctx: &mut RenderCtx, bg: Color) {
+        let theme = ctx.theme;
+        if area.is_empty() || self.headings.is_empty() {
+            return;
+        }
+        let total = area.width.saturating_sub(3) as usize;
+        if total == 0 {
+            return;
+        }
+        let (widths, value_w) = self.layout(total);
+        let wrap_cols = widths.len();
+        let mut xs: Vec<u16> = Vec::new();
+        let mut x = area.x + 3;
+        for w in &widths {
+            xs.push(x);
+            x += *w as u16 + 2;
+        }
+        let value_x = x;
+        let head_style = theme.secondary().bg(bg);
+        for (col, w) in widths.iter().enumerate() {
+            let clipped = text::truncate(&self.headings[col], *w);
+            buf.set_string(xs[col], area.y, &clipped, head_style);
+        }
+        let value_heading = self.headings.last().cloned().unwrap_or_default();
+        let remaining = (area.right().saturating_sub(value_x)) as usize;
+        let clipped = text::truncate(&value_heading, value_w.min(remaining));
+        buf.set_string(value_x, area.y, &clipped, head_style);
+
+        enum Row {
+            Header(String),
+            Entry(usize, Vec<Vec<String>>),
+        }
+        let mut rows: Vec<Row> = Vec::new();
+        let mut last_group: Option<&str> = None;
+        for (index, entry) in self.rows.iter().enumerate() {
+            if last_group != Some(entry.group.as_str()) {
+                rows.push(Row::Header(entry.group.clone()));
+                last_group = Some(entry.group.as_str());
+            }
+            let lines: Vec<Vec<String>> = (0..wrap_cols)
+                .map(|col| {
+                    let raw = entry.cells.get(col).map_or("", String::as_str);
+                    let mut v = text::wrap(raw, widths[col]);
+                    if v.is_empty() {
+                        v.push(String::new());
+                    }
+                    v
+                })
+                .collect();
+            rows.push(Row::Entry(index, lines));
+        }
+        let heights: Vec<usize> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Header(_) => 1,
+                Row::Entry(_, lines) => lines.iter().map(Vec::len).max().unwrap_or(1).max(1),
+            })
+            .collect();
+        let starts: Vec<usize> = heights
+            .iter()
+            .scan(0usize, |acc, h| {
+                let s = *acc;
+                *acc += h;
+                Some(s)
+            })
+            .collect();
+        let total_lines: usize = heights.iter().sum();
+        let viewport = area.height.saturating_sub(1) as usize;
+        let body = Rect::new(
+            area.x,
+            area.y + 1,
+            area.width,
+            area.height.saturating_sub(1),
+        );
+        self.scroll.set_content(total_lines);
+        self.scroll.set_viewport(viewport);
+        if viewport > 0 && self.revealed_cursor != Some(self.cursor) {
+            if let Some(pos) = rows
+                .iter()
+                .position(|r| matches!(r, Row::Entry(i, _) if *i == self.cursor))
+            {
+                self.scroll.reveal_span(starts[pos], heights[pos]);
+            }
+            self.revealed_cursor = Some(self.cursor);
+        }
+        ctx.control(self.id, body, false);
+        ctx.scrollable(self.id, body);
+        let focused = ctx.interaction.focused(self.id);
+        let offset = self.scroll.offset;
+        for (pos, row) in rows.iter().enumerate() {
+            let start = starts[pos];
+            let height = heights[pos];
+            let end = start + height;
+            if end <= offset {
+                continue;
+            }
+            if start >= offset + viewport.max(1) {
+                break;
+            }
+            let skip = offset.saturating_sub(start);
+            let y = body.y + (start.max(offset) - offset) as u16;
+            match row {
+                Row::Header(provider) => {
+                    if skip == 0 && y < body.bottom() {
+                        let clipped = text::truncate(
+                            provider,
+                            (area
+                                .right()
+                                .saturating_sub(xs.first().copied().unwrap_or(area.x)))
+                                as usize,
+                        );
+                        buf.set_string(
+                            xs.first().copied().unwrap_or(area.x),
+                            y,
+                            &clipped,
+                            head_style,
+                        );
+                    }
+                }
+                Row::Entry(index, lines) => {
+                    let entry = &self.rows[*index];
+                    let visible_h = (end.min(offset + viewport) - start.max(offset)) as u16;
+                    let row_rect = Rect::new(area.x, y, area.width, visible_h);
+                    let rid = self
+                        .id
+                        .part(PartRef::item(Part::ROW, ItemKey::index(*index)));
+                    let mut state = ctx.child_state(self.id, rid, *index == self.cursor);
+                    state.selected = *index == self.cursor;
+                    state.focused = focused && *index == self.cursor;
+                    let style = theme.row(state, bg);
+                    for line_no in 0..visible_h {
+                        let ly = y + line_no;
+                        if ly >= body.bottom() {
+                            break;
+                        }
+                        buf.set_style(Rect::new(area.x, ly, area.width, 1), style);
+                    }
+                    if state.focused && skip == 0 {
+                        buf.set_string(
+                            area.x + 1,
+                            y,
+                            theme.gutter_symbol(state),
+                            theme.gutter(state, bg, false),
+                        );
+                    }
+                    for (col, col_lines) in lines.iter().enumerate() {
+                        for (line_no, line) in col_lines.iter().enumerate().skip(skip) {
+                            let ly = y + (line_no - skip) as u16;
+                            if ly >= body.bottom() {
+                                break;
+                            }
+                            buf.set_string(xs[col], ly, line, style);
+                        }
+                    }
+                    if skip == 0 && y < body.bottom() {
+                        let avail = (area.right().saturating_sub(value_x) as usize).min(value_w);
+                        let value = text::truncate(&entry.value, avail);
+                        let row_bg = style.bg.unwrap_or(bg);
+                        let value_style = Style::new()
+                            .fg(theme.tone_on(entry.value_tone, row_bg))
+                            .bg(row_bg);
+                        buf.set_string(value_x, y, &value, value_style);
+                    }
+                    ctx.register_part(
+                        self.id,
+                        PartRef::item(Part::ROW, ItemKey::index(*index)),
+                        row_rect,
+                    );
+                }
+            }
+        }
+    }
+}
+
+impl Scrollable for GroupedTable {
+    fn pane(&mut self) -> &mut ScrollPane {
+        &mut self.scroll
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::crossterm::event::KeyModifiers;
+    use ratatui::layout::Position;
+    use termrock_core::focus::FocusRing;
+    use termrock_core::hit::{Axis, HitRegistry};
+    use termrock_runtime::ctx::Interaction;
+    use termrock_theme::{ColorLevel, Theme};
+
+    fn render(table: &mut GroupedTable, area: Rect) -> (Buffer, HitRegistry, Theme) {
+        let theme = Theme::for_level(ColorLevel::TrueColor);
+        let mut buf = Buffer::empty(area);
+        let mut hits = HitRegistry::default();
+        let mut ring = FocusRing::default();
+        {
+            let mut ctx = RenderCtx::new(&theme, Interaction::default(), &mut hits, &mut ring);
+            let bg = theme.canvas;
+            table.render(area, &mut buf, &mut ctx, bg);
+        }
+        (buf, hits, theme)
+    }
+
+    fn text(buf: &Buffer, y: u16) -> String {
+        (0..buf.area().width)
+            .map(|x| buf[(x, y)].symbol().to_owned())
+            .collect()
+    }
+
+    fn table(rows: Vec<GroupedRow>) -> GroupedTable {
+        let mut t = GroupedTable::new(
+            WidgetId::of("grouped_table.test"),
+            vec!["Account".into(), "Reading".into(), "Value".into()],
+        );
+        t.set_rows(rows);
+        t
+    }
+
+    #[test]
+    fn partially_visible_wrapped_row_is_clipped_before_offset() {
+        // Provider header (1) + two 3-line entries in a 4-line viewport:
+        // selecting the second entry scrolls to offset 3, leaving the
+        // first entry starting at 1 partially visible. It must clip, not
+        // underflow (debug panic on broken code).
+        let mut t = table(vec![
+            GroupedRow::new(
+                "P",
+                vec!["aa bb cc dd ee ff gg hh".into(), "r".into()],
+                "1",
+                Tone::Normal,
+            ),
+            GroupedRow::new(
+                "P",
+                vec!["gg hh ii jj kk ll mm nn".into(), "r".into()],
+                "2",
+                Tone::Normal,
+            ),
+        ]);
+        t.cursor = 1;
+        let area = Rect::new(0, 0, 24, 5);
+        let (buf, _, _) = render(&mut t, area);
+        assert_eq!(t.scroll.offset, 3, "scroll inside first wrapped entry");
+        // Only the first entry's last wrapped line shows at the body top.
+        let top = text(&buf, 1);
+        assert!(!top.contains("aa"), "clipped lines must not draw: {top:?}");
+        let all: String = (0..5).map(|y| text(&buf, y)).collect::<Vec<_>>().join("\n");
+        assert!(all.contains("mm"), "second entry visible:\n{all}");
+    }
+
+    #[test]
+    fn headings_are_included_in_minimum_column_widths() {
+        let mut t = table(vec![GroupedRow::new(
+            "P",
+            vec!["Work".into(), "Session".into()],
+            "9%",
+            Tone::Normal,
+        )]);
+        let (buf, _, _) = render(&mut t, Rect::new(0, 0, 60, 4));
+        let head = text(&buf, 0);
+        assert!(head.contains("Account"), "heading intact: {head:?}");
+        assert!(head.contains("Reading"), "heading intact: {head:?}");
+        assert!(
+            !head.contains("AccounReading"),
+            "headings must not overlap: {head:?}"
+        );
+    }
+
+    #[test]
+    fn value_is_clipped_to_available_table_width() {
+        let long = "12345678901234567890123456789012";
+        let mut t = table(vec![GroupedRow::new(
+            "P",
+            vec!["aaaaaaaaaaaaaaaaaaaa".into(), "bbbbbbbbbb".into()],
+            long,
+            Tone::Normal,
+        )]);
+        let (buf, _, _) = render(&mut t, Rect::new(0, 0, 40, 4));
+        for y in 0..4 {
+            assert!(text(&buf, y).chars().count() <= 40);
+        }
+        let all: String = (0..4).map(|y| text(&buf, y)).collect::<Vec<_>>().join("\n");
+        assert!(
+            !all.contains(long),
+            "full 32-cell value must be clipped:\n{all}"
+        );
+    }
+
+    #[test]
+    fn selected_value_uses_contrast_corrected_tone() {
+        let mut t = table(vec![GroupedRow::new(
+            "P",
+            vec!["Work".into(), "Session".into()],
+            "99%",
+            Tone::Error,
+        )]);
+        t.cursor = 0;
+        let (buf, _, theme) = render(&mut t, Rect::new(0, 0, 60, 4));
+        // Find the value cell on the entry row (y=2: heading 0, group 1).
+        let mut found = None;
+        for x in 0..60 {
+            if buf[(x, 2)].symbol() == "9" {
+                found = Some(buf[(x, 2)].fg);
+                break;
+            }
+        }
+        let fg = found.expect("value drawn");
+        let row_bg = buf[(0, 2)].bg;
+        assert_eq!(fg, theme.tone_on(Tone::Error, row_bg));
+    }
+
+    #[test]
+    fn wheel_moves_the_same_scroll_the_renderer_reads() {
+        let rows: Vec<_> = (0..10)
+            .map(|i| {
+                GroupedRow::new(
+                    "P",
+                    vec![format!("acct{i}"), "Session".into()],
+                    "1%",
+                    Tone::Normal,
+                )
+            })
+            .collect();
+        let mut t = table(rows);
+        let area = Rect::new(0, 0, 40, 5);
+        let (_, hits, _) = render(&mut t, area);
+        assert_eq!(t.scroll.offset, 0);
+        let ev = PointerEvent::wheel_on(
+            &hits,
+            t.id,
+            Axis::Vertical,
+            3,
+            Position::new(5, 2),
+            KeyModifiers::NONE,
+        );
+        let _ = t.pointer(&ev);
+        assert!(t.scroll.offset > 0, "wheel must move rendered scroll");
+        let (buf, _, _) = render(&mut t, area);
+        let all: String = (0..5).map(|y| text(&buf, y)).collect::<Vec<_>>().join("\n");
+        assert!(!all.contains("acct0"), "first row scrolled off:\n{all}");
+    }
+}

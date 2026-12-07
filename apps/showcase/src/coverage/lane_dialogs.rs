@@ -347,6 +347,7 @@ pub const PROOFS: &[CapabilityProof] = &[
     CapabilityProof { api: "ui::leave::QuitKeys", route: PageId::QuitLeave, scenarios: &[ScenarioId::DialogsLeaveGuardFlow], feature: None },
     CapabilityProof { api: "ui::leave::QuitKeys::DEFAULT", route: PageId::QuitLeave, scenarios: &[ScenarioId::DialogsLeaveGuardFlow], feature: None },
     CapabilityProof { api: "ui::leave::QuitKeys::classify", route: PageId::QuitLeave, scenarios: &[ScenarioId::DialogsLeaveGuardFlow], feature: None },
+    CapabilityProof { api: "ui::leave::QuitKeys::cmd_q", route: PageId::QuitLeave, scenarios: &[ScenarioId::DialogsLeaveGuardFlow], feature: None },
     CapabilityProof { api: "ui::leave::QuitKeys::esc_quits", route: PageId::QuitLeave, scenarios: &[ScenarioId::DialogsLeaveGuardFlow], feature: None },
     CapabilityProof { api: "ui::leave::QuitKeys::letter", route: PageId::QuitLeave, scenarios: &[ScenarioId::DialogsLeaveGuardFlow], feature: None },
     CapabilityProof { api: "ui::leave::Resolved", route: PageId::QuitLeave, scenarios: &[ScenarioId::DialogsLeaveGuardFlow], feature: None },
