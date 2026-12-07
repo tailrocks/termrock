@@ -71,6 +71,8 @@ crates/termrock-functional/tests/functional/cases/j06_tabs.rs	jackin-console	app
 crates/termrock-functional/tests/functional/cases/j06_takeover.rs	jackin-console	apps/jackin/Cargo.toml
 crates/termrock-functional/tests/functional/legacy_reference_env.rs	functional-cross	crates/functional-cross/Cargo.toml
 crates/termrock-functional/tests/functional/legacy_reference_env.rs	jackin-console	apps/jackin/Cargo.toml
+crates/termrock-functional/tests/functional/legacy_reference_protocol.rs	functional-cross	crates/functional-cross/Cargo.toml
+crates/termrock-functional/tests/functional/legacy_reference_protocol.rs	jackin-console	apps/jackin/Cargo.toml
 crates/termrock-functional/tests/functional/support.rs	functional-cross	crates/functional-cross/Cargo.toml
 crates/termrock-functional/tests/functional/support.rs	jackin-console	apps/jackin/Cargo.toml
 crates/termrock-terminal/src/session.rs	termrock-catalog	crates/termrock-catalog/Cargo.toml
