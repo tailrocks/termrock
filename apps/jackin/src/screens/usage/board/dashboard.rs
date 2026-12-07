@@ -19,9 +19,10 @@ use termrock::widgets::{
 };
 
 use super::{ID, RowKey};
-use crate::usage_connections::{BoardMetric, UsageBoard, UsageEntry};
+use crate::usage_connections::{BoardMetric, UsageBoard, UsageEntry, product_label};
 
 pub(super) const ROWS: WidgetId = ID.sub("row");
+pub(super) const LOCAL_ROWS: WidgetId = ID.sub("local_row");
 
 pub(super) struct Entry {
     key: RowKey,
@@ -29,6 +30,8 @@ pub(super) struct Entry {
     pub(super) provider: String,
     account_text: String,
     reading_text: String,
+    value_text: String,
+    value_tone: Tone,
     pub(super) indices: Vec<usize>,
     pub(super) ranked: Vec<usize>,
     pub(super) account: Option<UsageEntry>,
@@ -63,6 +66,8 @@ pub(super) struct Dashboard {
     /// must follow the rendered widget, not the tab alone, because the
     /// compact fallback renders the list even in All Usage.
     pub(super) table_rendered: bool,
+    col_width: u16,
+    list_labels: Vec<String>,
 }
 
 impl Default for Dashboard {
@@ -78,11 +83,43 @@ impl Default for Dashboard {
                 vec!["Account".into(), "Reading".into(), "Value".into()],
             ),
             table_rendered: false,
+            col_width: 80,
+            list_labels: Vec::new(),
         }
     }
 }
 
 impl Dashboard {
+    fn value_max_width(&self) -> usize {
+        (usize::from(self.col_width) * 48 / 100).clamp(28, 54)
+    }
+
+    fn sync_value_widths(&mut self) {
+        let max_w = self.value_max_width();
+        self.list.items = self
+            .entries
+            .iter()
+            .zip(self.list_labels.iter())
+            .map(|(entry, label)| {
+                ListItem::new(label)
+                    .meta(&text::truncate(&entry.value_text, max_w))
+                    .meta_tone(entry.value_tone)
+            })
+            .collect();
+        self.table.set_rows(
+            self.entries
+                .iter()
+                .map(|entry| {
+                    GroupedRow::new(
+                        entry.provider.clone(),
+                        vec![entry.account_text.clone(), entry.reading_text.clone()],
+                        text::truncate(&entry.value_text, max_w),
+                        entry.value_tone,
+                    )
+                })
+                .collect(),
+        );
+    }
     pub(super) fn reset(&mut self) {
         *self = Self::default();
     }
@@ -141,6 +178,8 @@ impl Dashboard {
                     label: account.map_or_else(|| row.title.clone(), |a| a.label.clone()),
                     account_text: String::new(),
                     reading_text: String::new(),
+                    value_text: String::new(),
+                    value_tone: Tone::Muted,
                     provider: short_provider(&row.provider, provider).into(),
                     indices: vec![i],
                     ranked: Vec::new(),
@@ -152,6 +191,8 @@ impl Dashboard {
                     label: row.title.clone(),
                     account_text: String::new(),
                     reading_text: String::new(),
+                    value_text: String::new(),
+                    value_tone: Tone::Muted,
                     provider: short_provider(
                         &row.provider,
                         provider_names
@@ -182,6 +223,8 @@ impl Dashboard {
                             label: account.label.clone(),
                             account_text: String::new(),
                             reading_text: String::new(),
+                            value_text: String::new(),
+                            value_tone: Tone::Muted,
                             provider: short_provider(&provider.id, &provider.name).into(),
                             indices: Vec::new(),
                             ranked: Vec::new(),
@@ -225,12 +268,15 @@ impl Dashboard {
                 .entry((entry.provider.clone(), entry.label.clone()))
                 .or_insert(0) += 1;
         }
-        self.list.items = entries
+        self.list_labels = entries
             .iter()
             .map(|entry| {
                 let reading = entry.ranked.first().map(|&index| &data.rows[index]);
                 let duplicate = labels.get(&entry.label).is_some_and(|&count| count > 1);
-                let mut label = if duplicate {
+                let has_provider = !entry.provider.is_empty()
+                    && (entry.label.split(" · ").any(|part| part == entry.provider)
+                        || entry.label.contains(&entry.provider));
+                let mut label = if duplicate && !has_provider {
                     format!("{} · {}", entry.provider, entry.label)
                 } else {
                     entry.label.clone()
@@ -248,15 +294,10 @@ impl Dashboard {
                     if let Some(reading) = reading {
                         label = format!("{label} · {}", reading.label);
                     }
-                } else if !duplicate {
+                } else if !duplicate && !has_provider {
                     label = format!("{label} · {}", entry.provider);
                 }
-                let (value, tone) = reading.map_or(("No visible readings", Tone::Muted), |row| {
-                    (row.value.as_str(), row.severity)
-                });
-                ListItem::new(&label)
-                    .meta(&text::truncate(value, 32))
-                    .meta_tone(tone)
+                label
             })
             .collect();
         for entry in &mut entries {
@@ -270,33 +311,16 @@ impl Dashboard {
                 let discriminator: String = tail.into_iter().rev().collect();
                 entry.account_text = format!("{} ({discriminator})", entry.label);
             }
-            entry.reading_text = entry
-                .ranked
-                .first()
-                .map(|&index| data.rows[index].label.clone())
-                .unwrap_or_default();
+            let reading = entry.ranked.first().map(|&index| &data.rows[index]);
+            entry.reading_text = reading.map(|row| row.label.clone()).unwrap_or_default();
+            let (value, tone) = reading.map_or(("No visible readings", Tone::Muted), |row| {
+                (row.value.as_str(), row.severity)
+            });
+            entry.value_text = value.to_string();
+            entry.value_tone = tone;
         }
         self.entries = entries;
-        self.table.set_rows(
-            self.entries
-                .iter()
-                .map(|entry| {
-                    let (value, tone) = entry.ranked.first().map_or_else(
-                        || ("No visible readings".to_string(), Tone::Muted),
-                        |&index| {
-                            let row = &data.rows[index];
-                            (text::truncate(&row.value, 32), row.severity)
-                        },
-                    );
-                    GroupedRow::new(
-                        entry.provider.clone(),
-                        vec![entry.account_text.clone(), entry.reading_text.clone()],
-                        value,
-                        tone,
-                    )
-                })
-                .collect(),
-        );
+        self.sync_value_widths();
         self.list.cursor = cursor;
         self.list.core.scroll.set_content(self.entries.len());
         self.list.core.scroll.ensure_visible(cursor);
@@ -328,6 +352,21 @@ impl Dashboard {
             .and_then(|(action, button)| button.pointer(ev).has_actions().then_some(*action))
     }
 
+    pub(super) fn select_account(&mut self, account_id: &str) -> bool {
+        if let Some(pos) = self.entries.iter().position(|entry| {
+            entry.account.as_ref().is_some_and(|a| a.id == account_id)
+                || matches!(&entry.key, RowKey::Account(_, id) if id == account_id)
+        }) {
+            self.list.cursor = pos;
+            self.table.cursor = pos;
+            self.list.core.scroll.ensure_visible(pos);
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn render(
         &mut self,
         area: Rect,
@@ -337,9 +376,8 @@ impl Dashboard {
         data: Option<&UsageBoard>,
         status: Status<'_>,
     ) {
-        self.table_rendered = false;
         let theme = ctx.theme;
-        let title = if priority { "Priority" } else { "All Usage" };
+        let title = if priority { "Priority" } else { "All Accounts" };
         let meta = data.map_or_else(String::new, |data| {
             if !priority && data.rows.iter().all(|row| row.account.is_some()) {
                 text::plural(self.entries.len(), "account", "accounts")
@@ -350,12 +388,29 @@ impl Dashboard {
         let inner = Panel::framed(Some(title))
             .meta(&meta)
             .render(area, buf, theme);
+        self.render_content(inner, buf, ctx, priority, data, status);
+    }
+
+    pub(super) fn render_content(
+        &mut self,
+        inner: Rect,
+        buf: &mut Buffer,
+        ctx: &mut RenderCtx,
+        priority: bool,
+        data: Option<&UsageBoard>,
+        status: Status<'_>,
+    ) {
+        self.table_rendered = false;
+        let theme = ctx.theme;
         if inner.is_empty() {
             return;
         }
 
-        let scope = if priority { "All Usage" } else { "Priority" };
-        let mut buttons = vec![("switch", Button::secondary(ID.sub("switch"), scope))];
+        let scope = if priority { "All Accounts" } else { "Priority" };
+        let mut buttons = vec![
+            ("switch", Button::secondary(ID.sub("switch"), scope)),
+            ("add", Button::secondary(ID.sub("add"), "Connect…")),
+        ];
         if let Some(data) = data {
             if !data.providers.is_empty() {
                 buttons.push((
@@ -375,12 +430,12 @@ impl Dashboard {
                     },
                 ),
             ));
-            if data.empty {
-                buttons.push(("add", Button::secondary(ID.sub("add"), "Add account")));
-            }
             if let Some(entry) = self.entries.get(self.cursor()) {
+                if !priority && entry.account.is_some() {
+                    buttons.push(("manage", Button::secondary(ID.sub("manage"), "Manage")));
+                }
                 let label = if entry.indices.len() > 1 {
-                    "Metrics"
+                    "Readings"
                 } else {
                     "Details"
                 };
@@ -391,7 +446,7 @@ impl Dashboard {
         }
         let (keys, mut buttons): (Vec<_>, Vec<_>) = buttons.into_iter().unzip();
         if matches!(status, Status::Loading | Status::Updating) {
-            for button in buttons.iter_mut().skip(1) {
+            for button in buttons.iter_mut().skip(2) {
                 button.disabled = true;
             }
         }
@@ -424,12 +479,12 @@ impl Dashboard {
         }
         let Some(data) = data else { return };
         if self.entries.is_empty() {
+            if priority && matches!(data.summary.as_str(), "Priority" | "All Usage") {
+                render_all_clear(data, body, buf, theme);
+                return;
+            }
             let message = if matches!(data.summary.as_str(), "Priority" | "All Usage") {
-                if priority {
-                    "No priority readings. Open All Usage to browse accounts."
-                } else {
-                    "No usage readings available."
-                }
+                "No usage readings available."
             } else {
                 &data.summary
             };
@@ -447,6 +502,10 @@ impl Dashboard {
                 );
             }
             return;
+        }
+        if body.width != self.col_width && !self.entries.is_empty() {
+            self.col_width = body.width;
+            self.sync_value_widths();
         }
         self.list.chosen = Some(self.cursor());
         if body.height < 5 || body.width < 40 {
@@ -573,19 +632,23 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
             theme.muted().bg(theme.surface),
         );
         if let Some(account) = &entry.account {
-            for (i, item) in account
-                .summary
-                .iter()
-                .take(inner.height.saturating_sub(1) as usize)
-                .enumerate()
-            {
-                line(
-                    inner,
-                    i as u16 + 1,
-                    buf,
-                    item,
-                    theme.secondary().bg(theme.surface),
-                );
+            let mut y = 1u16;
+            for item in account.summary.iter() {
+                if y >= inner.height {
+                    break;
+                }
+                line(inner, y, buf, item, theme.secondary().bg(theme.surface));
+                y += 1;
+            }
+            if !account.linked_profiles.is_empty() && y < inner.height {
+                let text = format!("Local profiles: {}", account.linked_profiles.join(", "));
+                for part in text::wrap(&text, inner.width as usize) {
+                    if y >= inner.height {
+                        break;
+                    }
+                    line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
+                    y += 1;
+                }
             }
         }
         return;
@@ -644,23 +707,415 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
             }
         }
         if indices.len() == 1 {
-            if let Some(reset) = reset {
-                line(inner, 1, buf, reset, theme.secondary().bg(theme.surface));
+            let mut y = 1u16;
+            let row = &data.rows[indices[0]];
+            let mut seen: Vec<&str> = vec![label.trim(), value.trim()];
+            if !row.exact_value.trim().is_empty() {
+                seen.push(row.exact_value.trim());
             }
-            for (j, detail) in inspector
-                .iter()
-                .take(inner.height.saturating_sub(2) as usize)
-                .enumerate()
+            if let Some(reset_text) = reset
+                && !reset_text.trim().is_empty()
+                && y < inner.height
             {
-                line(
-                    inner,
-                    j as u16 + 2,
-                    buf,
-                    detail,
-                    theme.muted().bg(theme.surface),
-                );
+                for part in text::wrap(reset_text, inner.width as usize) {
+                    if y >= inner.height {
+                        break;
+                    }
+                    line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
+                    y += 1;
+                }
+                seen.push(reset_text.trim());
+            }
+            for detail in inspector.iter().chain(row.details.iter()) {
+                let trimmed = detail.trim();
+                if trimmed.is_empty()
+                    || seen
+                        .iter()
+                        .any(|s| *s == trimmed || (!s.is_empty() && s.contains(trimmed)))
+                {
+                    continue;
+                }
+                seen.push(trimmed);
+                for part in text::wrap(detail, inner.width as usize) {
+                    if y >= inner.height {
+                        break;
+                    }
+                    line(inner, y, buf, &part, theme.muted().bg(theme.surface));
+                    y += 1;
+                }
+            }
+        } else if let Some(account) = &entry.account {
+            let mut y = indices.len() as u16 + 1;
+            if !account.linked_profiles.is_empty() && y < inner.height {
+                let text = format!("Local profiles: {}", account.linked_profiles.join(", "));
+                for part in text::wrap(&text, inner.width as usize) {
+                    if y >= inner.height {
+                        break;
+                    }
+                    line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
+                    y += 1;
+                }
             }
         }
+    }
+}
+
+pub(super) struct LocalProfilesDashboard {
+    pub(super) table: GroupedTable,
+    pub(super) buttons: Vec<(&'static str, Button)>,
+    pub(super) ids: Vec<String>,
+}
+
+impl Default for LocalProfilesDashboard {
+    fn default() -> Self {
+        Self {
+            table: GroupedTable::new(
+                LOCAL_ROWS,
+                vec!["Profile".into(), "Routing / Link".into(), "Activity".into()],
+            ),
+            buttons: Vec::new(),
+            ids: Vec::new(),
+        }
+    }
+}
+
+impl LocalProfilesDashboard {
+    pub(super) fn primary(&self) -> WidgetId {
+        if self.ids.is_empty() {
+            ID.sub("local_reload")
+        } else {
+            LOCAL_ROWS
+        }
+    }
+
+    pub(super) fn replace(&mut self, data: &UsageBoard) {
+        let previous = self.ids.get(self.table.cursor).cloned();
+        self.ids = data.local_profiles.iter().map(|p| p.id.clone()).collect();
+        self.table.set_rows(
+            data.local_profiles
+                .iter()
+                .map(|profile| {
+                    let profile_col = if profile.aliases.is_empty() {
+                        profile.path.clone()
+                    } else {
+                        format!("{} · {}", profile.path, profile.aliases.join(", "))
+                    };
+                    let routing_col = profile
+                        .linked_label
+                        .as_deref()
+                        .unwrap_or(&profile.routing)
+                        .to_string();
+                    GroupedRow::new(
+                        profile.tool.clone(),
+                        vec![profile_col, routing_col],
+                        profile.value.clone(),
+                        profile.tone,
+                    )
+                })
+                .collect(),
+        );
+        self.table.cursor = previous
+            .and_then(|id| self.ids.iter().position(|x| x == &id))
+            .unwrap_or_else(|| self.table.cursor.min(self.ids.len().saturating_sub(1)));
+    }
+
+    pub(super) fn selected<'a>(
+        &self,
+        data: &'a UsageBoard,
+    ) -> Option<&'a crate::usage_connections::LocalProfileRow> {
+        data.local_profiles.get(self.table.cursor)
+    }
+
+    pub(super) fn on_key(&mut self, key: &termrock::core::event::Key) -> Outcome {
+        use ratatui::crossterm::event::KeyCode;
+        if self.ids.is_empty() {
+            return Outcome::Ignored;
+        }
+        let max = self.ids.len().saturating_sub(1);
+        let page = self.table.page_len.max(1);
+        let next = match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.table.cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => (self.table.cursor + 1).min(max),
+            KeyCode::PageUp => self.table.cursor.saturating_sub(page),
+            KeyCode::PageDown => (self.table.cursor + page).min(max),
+            KeyCode::Home => 0,
+            KeyCode::End => max,
+            _ => return Outcome::Ignored,
+        };
+        if next != self.table.cursor {
+            self.table.cursor = next;
+            Outcome::Changed
+        } else {
+            Outcome::Consumed
+        }
+    }
+
+    pub(super) fn button_pointer(
+        &mut self,
+        ev: &termrock::core::pointer::PointerEvent,
+    ) -> Option<&'static str> {
+        self.buttons
+            .iter_mut()
+            .find(|(_, button)| button.id == ev.id)
+            .and_then(|(action, button)| button.pointer(ev).has_actions().then_some(*action))
+    }
+
+    pub(super) fn render(
+        &mut self,
+        inner: Rect,
+        buf: &mut Buffer,
+        ctx: &mut RenderCtx,
+        data: Option<&UsageBoard>,
+        status: Status<'_>,
+    ) {
+        let theme = ctx.theme;
+        if inner.is_empty() {
+            return;
+        }
+        let mut buttons = vec![
+            (
+                "reload",
+                Button::secondary(ID.sub("local_reload"), "Refresh"),
+            ),
+            ("add", Button::secondary(ID.sub("local_add"), "Connect…")),
+        ];
+        if let Some(data) = data
+            && let Some(profile) = self.selected(data)
+            && profile.linked_account.is_some()
+        {
+            buttons.push((
+                "open_linked",
+                Button::primary(ID.sub("local_open"), "Open account"),
+            ));
+        }
+        let (keys, mut buttons): (Vec<_>, Vec<_>) = buttons.into_iter().unzip();
+        if matches!(status, Status::Loading | Status::Updating) {
+            for button in buttons.iter_mut() {
+                button.disabled = true;
+            }
+        }
+        let toolbar = ButtonRow::new().overflow(RowOverflow::Wrap);
+        let toolbar_h = toolbar.rows(inner.width, &buttons, theme).min(inner.height);
+        let toolbar_area = Rect::new(inner.x, inner.y, inner.width, toolbar_h);
+        toolbar.render(ID, toolbar_area, &mut buttons, buf, ctx, theme.canvas);
+        self.buttons = keys.into_iter().zip(buttons).collect();
+
+        let mut body = Rect::new(
+            inner.x,
+            toolbar_area.bottom(),
+            inner.width,
+            inner.height.saturating_sub(toolbar_h),
+        );
+        if let Some((message, tone)) = status.line() {
+            line(
+                body,
+                0,
+                buf,
+                message,
+                Style::new().fg(theme.tone(tone)).bg(theme.canvas),
+            );
+            body = Rect::new(
+                body.x,
+                body.y.saturating_add(1),
+                body.width,
+                body.height.saturating_sub(1),
+            );
+        }
+        let Some(data) = data else { return };
+        if data.local_profiles.is_empty() {
+            line(
+                body,
+                0,
+                buf,
+                "No local CLI profiles discovered.",
+                theme.secondary().bg(theme.canvas),
+            );
+            line(
+                body,
+                1,
+                buf,
+                "Discovers ~/.claude*, ~/.codex*, ~/.omp/profiles/*, ~/.pi*, OpenCode, Grok, Cursor.",
+                theme.muted().bg(theme.canvas),
+            );
+            return;
+        }
+        if body.height < 5 || body.width < 40 {
+            self.table.render(body, buf, ctx, theme.canvas);
+            return;
+        }
+        let (left, right) = if inner.width >= 96 {
+            let list_w = body.width * 52 / 100;
+            (
+                Rect::new(body.x, body.y, list_w, body.height),
+                Rect::new(
+                    body.x + list_w + 2,
+                    body.y,
+                    body.width.saturating_sub(list_w + 2),
+                    body.height,
+                ),
+            )
+        } else {
+            let preview_h = 6.min(body.height / 2);
+            (
+                Rect::new(body.x, body.y, body.width, body.height - preview_h),
+                Rect::new(body.x, body.bottom() - preview_h, body.width, preview_h),
+            )
+        };
+        self.table.render(left, buf, ctx, theme.canvas);
+        if let Some(profile) = self.selected(data) {
+            render_local_profile_preview(profile, data, right, buf, theme);
+        }
+    }
+}
+
+fn render_local_profile_preview(
+    profile: &crate::usage_connections::LocalProfileRow,
+    data: &UsageBoard,
+    area: Rect,
+    buf: &mut Buffer,
+    theme: &termrock::theme::Theme,
+) {
+    let meta = if profile.active {
+        format!("{} · active in env", profile.tool)
+    } else {
+        profile.tool.clone()
+    };
+    let inner = Panel::card(Some(&profile.name))
+        .meta(&meta)
+        .render(area, buf, theme);
+    let mut y = 0u16;
+    let mut push = |text: &str, style: Style| {
+        if text.trim().is_empty() {
+            return;
+        }
+        for part in text::wrap(text, inner.width as usize) {
+            if y >= inner.height {
+                break;
+            }
+            line(inner, y, buf, &part, style);
+            y += 1;
+        }
+    };
+    push(
+        &format!("Path: {}", profile.path),
+        theme.primary().bg(theme.surface),
+    );
+    if !profile.aliases.is_empty() {
+        push(
+            &format!("Aliases: {}", profile.aliases.join(", ")),
+            theme.secondary().bg(theme.surface),
+        );
+    }
+    if !profile.routing.is_empty() {
+        push(
+            &format!("Routing: {}", profile.routing),
+            theme.secondary().bg(theme.surface),
+        );
+    }
+    if let Some(linked) = &profile.linked_label {
+        push(
+            &format!("Linked: {linked}"),
+            theme.primary().bg(theme.surface),
+        );
+    }
+    if let Some(account_id) = &profile.linked_account
+        && let Some(account) = data
+            .providers
+            .iter()
+            .flat_map(|p| p.accounts.iter())
+            .find(|a| &a.id == account_id)
+    {
+        for summary_line in account.summary.iter().take(2) {
+            push(summary_line, theme.muted().bg(theme.surface));
+        }
+    }
+    if !profile.value.is_empty() {
+        push(
+            &profile.value,
+            Style::new().fg(theme.tone(profile.tone)).bg(theme.surface),
+        );
+    }
+    for detail in &profile.details {
+        push(detail, theme.muted().bg(theme.surface));
+    }
+}
+
+fn render_all_clear(
+    data: &UsageBoard,
+    body: Rect,
+    buf: &mut Buffer,
+    theme: &termrock::theme::Theme,
+) {
+    let connected_accounts: usize = data.providers.iter().map(|p| p.accounts.len()).sum();
+    let active_providers = data
+        .providers
+        .iter()
+        .filter(|p| !p.accounts.is_empty())
+        .count();
+    let local_total = data.local_profiles.len();
+    let local_active = data.local_profiles.iter().filter(|p| p.active).count();
+
+    if body.width >= 72 && body.height >= 6 {
+        let left_w = body.width / 2;
+        let left = Rect::new(body.x, body.y, left_w.saturating_sub(1), body.height);
+        let right = Rect::new(
+            body.x + left_w + 1,
+            body.y,
+            body.width.saturating_sub(left_w + 1),
+            body.height,
+        );
+        let left_inner = Panel::card(Some("Summary")).render(left, buf, theme);
+        line(
+            left_inner,
+            0,
+            buf,
+            &format!(
+                "Connected: {} across {}",
+                text::plural(connected_accounts, "account", "accounts"),
+                text::plural(active_providers, "provider", "providers")
+            ),
+            theme.primary().bg(theme.surface),
+        );
+        if local_total > 0 {
+            line(
+                left_inner,
+                1,
+                buf,
+                &format!("Local profiles: {local_total} discovered · {local_active} active"),
+                theme.secondary().bg(theme.surface),
+            );
+        } else {
+            line(
+                left_inner,
+                1,
+                buf,
+                "All connected quotas are healthy.",
+                theme.secondary().bg(theme.surface),
+            );
+        }
+        let right_inner = Panel::card(Some("All clear")).render(right, buf, theme);
+        line(
+            right_inner,
+            0,
+            buf,
+            "No expiring credits or quota warnings.",
+            theme.secondary().bg(theme.surface),
+        );
+        line(
+            right_inner,
+            1,
+            buf,
+            "Open All Accounts (a), Local Profiles (l), or Connect… (n).",
+            theme.muted().bg(theme.surface),
+        );
+    } else {
+        line(
+            body,
+            0,
+            buf,
+            "All clear — no priority readings. Open All Accounts (a) to browse.",
+            theme.secondary().bg(theme.canvas),
+        );
     }
 }
 
@@ -672,9 +1127,11 @@ fn urgency(tone: Tone) -> u8 {
     }
 }
 
-fn short_provider<'a>(id: &str, name: &'a str) -> &'a str {
+fn short_provider<'a>(id: &'a str, name: &'a str) -> &'a str {
     if id == "antigravity" {
         "Antigravity"
+    } else if name.is_empty() || name == id {
+        product_label(id)
     } else {
         name
     }
@@ -757,6 +1214,7 @@ mod tests {
                 hidden: Vec::new(),
                 proxy: false,
             },
+            local_profiles: Vec::new(),
         }
     }
 

@@ -74,6 +74,33 @@ fn accounts_with_usage() -> (jackin_console::app::App, Arc<Boundary>) {
     (app, backend)
 }
 
+fn empty_board(priority: bool) -> jackin_console::usage_connections::UsageBoard {
+    use jackin_console::usage_connections::{BoardSettings, UsageBoard};
+    UsageBoard {
+        providers: vec![],
+        priority,
+        summary: if priority {
+            "Priority".into()
+        } else {
+            "All Accounts".into()
+        },
+        notices: vec![],
+        attention: vec![],
+        empty: false,
+        alerts: vec![],
+        rows: vec![],
+        share: "{}".into(),
+        settings: BoardSettings {
+            flags: vec![("remaining", "Remaining", true)],
+            warning: 35,
+            critical: 10,
+            hidden: vec![],
+            proxy: false,
+        },
+        local_profiles: vec![],
+    }
+}
+
 fn connection_form_is_open(app: &mut jackin_console::app::App) {
     let shown = screen(app);
     assert!(
@@ -82,43 +109,43 @@ fn connection_form_is_open(app: &mut jackin_console::app::App) {
     );
 }
 
-fn usage_list_is_requested(app: &mut jackin_console::app::App, backend: &Boundary) {
-    let (ticket, action) = backend.pending.lock().unwrap().pop().expect("list request");
-    assert_eq!(action, UsageAction::List);
-    app.deliver(&Msg::UsageConnection {
-        ticket,
-        update: UsageUpdate::Accounts(vec![]),
-    });
-    let shown = screen(app);
-    assert!(shown.contains("No usage accounts connected."), "{shown}");
-}
-
 #[test]
-fn keyboard_add_usage_footer_opens_connection_form() {
+fn keyboard_n_opens_connection_form_from_unified_screen() {
     let (mut app, _) = accounts_with_usage();
-    activate(&mut app, "accounts.inspector", "connect_usage");
+    press(&mut app, "n");
     connection_form_is_open(&mut app);
 }
 
 #[test]
-fn click_add_usage_footer_opens_connection_form() {
-    let (mut app, _) = accounts_with_usage();
-    click_text(&mut app, "Add usage account…");
-    connection_form_is_open(&mut app);
-}
-
-#[test]
-fn keyboard_usage_accounts_footer_requests_list() {
+fn lens_bar_switches_between_priority_all_local_and_execution() {
     let (mut app, backend) = accounts_with_usage();
-    activate(&mut app, "accounts.inspector", "list_usage");
-    usage_list_is_requested(&mut app, &backend);
-}
+    let shown = screen(&mut app);
+    assert!(shown.contains("Accounts & Usage"), "{shown}");
+    assert!(shown.contains("1/p Priority"), "{shown}");
+    assert!(shown.contains("2/a All Accounts"), "{shown}");
+    assert!(shown.contains("3/l Local Profiles"), "{shown}");
+    assert!(shown.contains("4/e Execution"), "{shown}");
 
-#[test]
-fn click_usage_accounts_footer_requests_list() {
-    let (mut app, backend) = accounts_with_usage();
-    click_text(&mut app, "Usage accounts…");
-    usage_list_is_requested(&mut app, &backend);
+    click_text(&mut app, "4/e Execution");
+    let shown = screen(&mut app);
+    assert!(shown.contains("Execution accounts"), "{shown}");
+    assert!(!shown.contains("sentinel"), "{shown}");
+    assert!(!shown.contains("not discovered"), "{shown}");
+
+    click_text(&mut app, "2/a All Accounts");
+    let (_, action) = backend
+        .pending
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("all accounts request");
+    assert!(matches!(
+        action,
+        UsageAction::Board {
+            priority: false,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -168,6 +195,7 @@ fn keyboard_connection_shows_usage_and_ignores_a_cancelled_reply() {
         hub: None,
         region: None,
         device_login: false,
+        linked_profiles: vec![],
     });
     app.deliver(&Msg::UsageConnection {
         ticket,
@@ -246,6 +274,7 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
             hidden: vec![],
             proxy: false,
         },
+        local_profiles: vec![],
     };
     let active = std::cell::Cell::new(ticket);
     let pending = || {
@@ -306,6 +335,7 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
         hub: None,
         region: None,
         device_login: false,
+        linked_profiles: vec![],
     });
     send(&mut app, &data);
     activate(&mut app, ROOT, "more");
@@ -403,6 +433,7 @@ fn all_usage_table_groups_by_provider_wraps_and_aligns_values() {
         hub: None,
         region: None,
         device_login: false,
+        linked_profiles: vec![],
     };
     let metric = |provider: &str, account: &str, label: &str, value: &str| BoardMetric {
         member_preferences: Vec::new(),
@@ -452,6 +483,7 @@ fn all_usage_table_groups_by_provider_wraps_and_aligns_values() {
         ],
         share: "{}".into(),
         settings,
+        local_profiles: vec![],
     };
     let active = std::cell::Cell::new(ticket);
     let send = |app: &mut jackin_console::app::App, d: &UsageBoard| {
@@ -515,3 +547,173 @@ fn all_usage_table_groups_by_provider_wraps_and_aligns_values() {
 mod flows;
 #[path = "usage_connections/management.rs"]
 mod management;
+
+#[test]
+fn unified_accounts_usage_routing_and_zero_bounce_hints() {
+    let scenario = Scenario::FirstUse;
+    let mut world = world_for(scenario);
+    let backend = Arc::new(Boundary {
+        pending: Mutex::default(),
+        sim: SimBackend::shared(),
+    });
+    world.backend = backend;
+    let mut app = app_with(scenario, world);
+
+    press(&mut app, "c");
+    let shown_c = screen(&mut app);
+    assert!(shown_c.contains("Accounts & Usage"), "{shown_c}");
+    assert!(!shown_c.contains("Manage in Accounts"), "{shown_c}");
+
+    press(&mut app, "4");
+    let shown_exec = screen(&mut app);
+    assert!(
+        shown_exec.contains("OpenShell gateway execution accounts"),
+        "{shown_exec}"
+    );
+    assert!(
+        shown_exec.contains("Add execution account…"),
+        "{shown_exec}"
+    );
+    assert!(!shown_exec.contains("sentinel"), "{shown_exec}");
+    assert!(!shown_exec.contains("not discovered"), "{shown_exec}");
+
+    press(&mut app, "esc");
+    press(&mut app, "u");
+    let shown_u = screen(&mut app);
+    assert!(shown_u.contains("Accounts & Usage"), "{shown_u}");
+}
+
+#[test]
+fn priority_no_doubled_provider_responsive_width_and_dedup_preview() {
+    use jackin_console::usage_connections::{BoardMetric, BoardProvider};
+    let (mut app, backend) = accounts_with_usage();
+    let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
+    let mut data = empty_board(true);
+    data.providers = vec![BoardProvider {
+        id: "openai-platform".into(),
+        name: "OpenAI Platform".into(),
+        accounts: vec![],
+        unavailable_reason: None,
+    }];
+    let full_value = "11.83 USD · expires 11 Dec (in 4d 0h)";
+    data.rows = vec![BoardMetric {
+        member_preferences: Vec::new(),
+        account: Some("acct-a".into()),
+        members: vec![],
+        provider: "openai-platform".into(),
+        metric: "credits".into(),
+        title: "EXPIRING · OpenAI Platform · acct-a".into(),
+        label: "API credit balance".into(),
+        bounded: false,
+        value: full_value.into(),
+        exact_value: full_value.into(),
+        group: "OpenAI Platform".into(),
+        bar: None,
+        severity: termrock::theme::Tone::Warning,
+        reset: None,
+        inspector: vec![full_value.into(), "Plan: Prepaid".into()],
+        details: vec!["Captured 2m ago".into()],
+        pinned: false,
+    }];
+    app.deliver(&Msg::UsageConnection {
+        ticket,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+    let shown = screen_at(&mut app, 120, 30);
+    assert!(
+        shown.contains("EXPIRING · OpenAI Platform · acct-a"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("EXPIRING · OpenAI Platform · acct-a · OpenAI Platform"),
+        "doubled provider in priority:\n{shown}"
+    );
+    assert!(
+        shown.contains(full_value),
+        "value should not be truncated to 32 chars at 120 cols:\n{shown}"
+    );
+    assert!(shown.contains("Plan: Prepaid"), "{shown}");
+    assert!(shown.contains("Captured 2m ago"), "{shown}");
+}
+
+#[test]
+fn local_profiles_lens_renders_and_jumps_to_linked_account() {
+    use jackin_console::usage_connections::{BoardProvider, LocalProfileRow};
+    let (mut app, backend) = accounts_with_usage();
+    let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
+    let mut data = empty_board(true);
+    data.providers = vec![BoardProvider {
+        id: "claude".into(),
+        name: "Claude".into(),
+        accounts: vec![UsageEntry {
+            id: "acct-claude-work".into(),
+            provider: "claude".into(),
+            label: "work@example.com".into(),
+            summary: Box::new(["5h: 82% left".into()]),
+            details: vec![],
+            resets: vec![],
+            hub: None,
+            region: None,
+            device_login: false,
+            linked_profiles: vec!["~/.claude2 (claude2)".into()],
+        }],
+        unavailable_reason: None,
+    }];
+    data.local_profiles = vec![LocalProfileRow {
+        id: "claude2".into(),
+        tool: "Claude Code".into(),
+        name: "claude2".into(),
+        path: "~/.claude2".into(),
+        aliases: vec!["claude2".into()],
+        active: true,
+        routing: "OAuth · Claude".into(),
+        linked_account: Some("acct-claude-work".into()),
+        linked_label: Some("Claude · work@example.com".into()),
+        value: "84.2M tok (30d)".into(),
+        details: vec!["Top model: claude-sonnet-4-6".into()],
+        tone: termrock::theme::Tone::Normal,
+    }];
+    app.deliver(&Msg::UsageConnection {
+        ticket,
+        update: UsageUpdate::Board(Box::new(data.clone())),
+    });
+
+    press(&mut app, "l");
+    let shown = screen_at(&mut app, 120, 30);
+    assert!(shown.contains("Claude Code"), "{shown}");
+    assert!(shown.contains("~/.claude2"), "{shown}");
+    assert!(shown.contains("84.2M tok (30d)"), "{shown}");
+    assert!(shown.contains("Top model: claude-sonnet-4-6"), "{shown}");
+
+    press(&mut app, "enter");
+    let (ticket_all, action) = backend.pending.lock().unwrap().pop().expect("jump request");
+    assert!(matches!(
+        action,
+        UsageAction::Board {
+            priority: false,
+            ..
+        }
+    ));
+    data.priority = false;
+    app.deliver(&Msg::UsageConnection {
+        ticket: ticket_all,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+    let shown_all = screen_at(&mut app, 120, 30);
+    assert!(shown_all.contains("work@example.com"), "{shown_all}");
+    assert!(
+        shown_all.contains("Local profiles: ~/.claude2 (claude2)"),
+        "{shown_all}"
+    );
+}
+
+#[test]
+fn product_label_resolves_raw_slugs() {
+    use jackin_console::usage_connections::product_label;
+    assert_eq!(product_label("openai-platform"), "OpenAI Platform");
+    assert_eq!(product_label("google-cloud-billing"), "Google Cloud");
+    assert_eq!(product_label("zai"), "Z.AI");
+    assert_eq!(product_label("codex"), "ChatGPT / Codex");
+    assert_eq!(product_label("cursor"), "Cursor");
+    assert_eq!(product_label("amp"), "Amp");
+}
