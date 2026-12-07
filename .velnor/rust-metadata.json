@@ -2933,7 +2933,7 @@
     "crates/termrock-runtime/Cargo.toml": "74800a92362ba6c39a6587d6df6bdb3396254c8fbe7895d661329dd043b87939",
     "crates/termrock-session/Cargo.toml": "ee5fdb8aed6552bbf02f12309dcaab64bc8862e01bc34a7fdeeedfe112a27619",
     "crates/termrock-shell/Cargo.toml": "92c7de1834b8798e175e0ce6212658306d11d34232f60d830c2a8a9f1af9f8b3",
-    "crates/termrock-terminal/Cargo.toml": "35c2cead2eec99f0c7849e0a49ee5c568620bef69da6e4d527f122d983d671e3",
+    "crates/termrock-terminal/Cargo.toml": "5ea9ae9ec95a2cf70f2623f9f8690f87c683454b11e1a2c8eec493c9b1944a55",
     "crates/termrock-text/Cargo.toml": "829578259c963db6fc6a930a10705763b1ec19a1942796b460b33f994ab43ce3",
     "crates/termrock-theme/Cargo.toml": "bcda59ba8b95709617670a8b10b50ec12272c242cf79627b137353ce9e61ef02",
     "crates/termrock-viewport/Cargo.toml": "ed060c003c74d38b3a983224c5c7dc18aa6b484e14cca4f82a27b194a7c18e4a",
