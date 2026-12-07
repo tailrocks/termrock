@@ -4,7 +4,10 @@ use std::{
 };
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
-use termrock::core::{id::WidgetId, pointer::MouseTarget};
+use termrock::core::{
+    id::{ItemKey, Part, PartRef, WidgetId},
+    pointer::MouseTarget,
+};
 use termrock::theme::Tone;
 use termrock::ui::{ctx::RenderCtx, text};
 use termrock::widgets::{
@@ -22,6 +25,8 @@ pub(super) struct Entry {
     key: RowKey,
     pub(super) label: String,
     pub(super) provider: String,
+    account_text: String,
+    reading_text: String,
     pub(super) indices: Vec<usize>,
     pub(super) ranked: Vec<usize>,
     pub(super) account: Option<UsageEntry>,
@@ -50,6 +55,7 @@ pub(super) struct Dashboard {
     pub(super) entries: Vec<Entry>,
     pub(super) list: ListBox,
     pub(super) buttons: Vec<(&'static str, Button)>,
+    table_scroll: usize,
 }
 
 impl Default for Dashboard {
@@ -60,6 +66,7 @@ impl Default for Dashboard {
                 .type_ahead(false)
                 .empty_text("No readings"),
             buttons: Vec::new(),
+            table_scroll: 0,
         }
     }
 }
@@ -121,6 +128,8 @@ impl Dashboard {
                 entries.push(Entry {
                     key: RowKey::Account(row.provider.clone(), id.clone()),
                     label: account.map_or_else(|| row.title.clone(), |a| a.label.clone()),
+                    account_text: String::new(),
+                    reading_text: String::new(),
                     provider: short_provider(&row.provider, provider).into(),
                     indices: vec![i],
                     ranked: Vec::new(),
@@ -130,6 +139,8 @@ impl Dashboard {
                 entries.push(Entry {
                     key: super::Board::metric_key(row),
                     label: row.title.clone(),
+                    account_text: String::new(),
+                    reading_text: String::new(),
                     provider: short_provider(
                         &row.provider,
                         provider_names
@@ -158,6 +169,8 @@ impl Dashboard {
                         entries.push(Entry {
                             key: RowKey::Account(provider.id.clone(), account.id.clone()),
                             label: account.label.clone(),
+                            account_text: String::new(),
+                            reading_text: String::new(),
                             provider: short_provider(&provider.id, &provider.name).into(),
                             indices: Vec::new(),
                             ranked: Vec::new(),
@@ -178,21 +191,34 @@ impl Dashboard {
                 Reverse((urgency(row.severity), row.bounded))
             });
         }
+        if !data.priority {
+            let mut rank: HashMap<String, usize> = HashMap::new();
+            for entry in &entries {
+                let next = rank.len();
+                rank.entry(entry.provider.clone()).or_insert(next);
+            }
+            entries.sort_by_key(|entry| rank[entry.provider.as_str()]);
+        }
+        let cursor = if !data.priority {
+            previous
+                .and_then(|key| entries.iter().position(|entry| &entry.key == key))
+                .unwrap_or_else(|| self.cursor().min(entries.len().saturating_sub(1)))
+        } else {
+            cursor
+        };
         let mut labels = HashMap::new();
         let mut provider_labels = HashMap::new();
         for entry in &entries {
-            *labels.entry(entry.label.as_str()).or_insert(0) += 1;
+            *labels.entry(entry.label.clone()).or_insert(0) += 1;
             *provider_labels
-                .entry((entry.provider.as_str(), entry.label.as_str()))
+                .entry((entry.provider.clone(), entry.label.clone()))
                 .or_insert(0) += 1;
         }
         self.list.items = entries
             .iter()
             .map(|entry| {
                 let reading = entry.ranked.first().map(|&index| &data.rows[index]);
-                let duplicate = labels
-                    .get(entry.label.as_str())
-                    .is_some_and(|&count| count > 1);
+                let duplicate = labels.get(&entry.label).is_some_and(|&count| count > 1);
                 let mut label = if duplicate {
                     format!("{} · {}", entry.provider, entry.label)
                 } else {
@@ -200,7 +226,7 @@ impl Dashboard {
                 };
                 if let Some(account) = &entry.account
                     && provider_labels
-                        .get(&(entry.provider.as_str(), entry.label.as_str()))
+                        .get(&(entry.provider.clone(), entry.label.clone()))
                         .is_some_and(|&count| count > 1)
                 {
                     let tail: Vec<_> = account.id.chars().rev().take(8).collect();
@@ -222,6 +248,23 @@ impl Dashboard {
                     .meta_tone(tone)
             })
             .collect();
+        for entry in &mut entries {
+            entry.account_text = entry.label.clone();
+            if let Some(account) = &entry.account
+                && provider_labels
+                    .get(&(entry.provider.clone(), entry.label.clone()))
+                    .is_some_and(|&count| count > 1)
+            {
+                let tail: Vec<_> = account.id.chars().rev().take(8).collect();
+                let discriminator: String = tail.into_iter().rev().collect();
+                entry.account_text = format!("{} ({discriminator})", entry.label);
+            }
+            entry.reading_text = entry
+                .ranked
+                .first()
+                .map(|&index| data.rows[index].label.clone())
+                .unwrap_or_default();
+        }
         self.entries = entries;
         self.list.cursor = cursor;
         self.list.core.scroll.set_content(self.entries.len());
@@ -400,18 +443,214 @@ impl Dashboard {
             (true, false) => "Value (% used)",
             (false, _) => "Value",
         };
-        line(list, 0, buf, label, theme.secondary().bg(theme.canvas));
-        let width = text::width(heading) as u16;
-        let x = list.right().saturating_sub(width + 3);
-        buf.set_string(x, list.y, heading, theme.secondary().bg(theme.canvas));
-        self.list.render(
-            Rect::new(list.x, list.y + 1, list.width, list.height - 1),
-            buf,
-            ctx,
-            theme.canvas,
-        );
+        if priority {
+            line(list, 0, buf, label, theme.secondary().bg(theme.canvas));
+            let width = text::width(heading) as u16;
+            let x = list.right().saturating_sub(width + 3);
+            buf.set_string(x, list.y, heading, theme.secondary().bg(theme.canvas));
+            self.list.render(
+                Rect::new(list.x, list.y + 1, list.width, list.height - 1),
+                buf,
+                ctx,
+                theme.canvas,
+            );
+        } else {
+            self.render_usage_table(list, buf, ctx, data, heading);
+        }
         if let Some(entry) = self.entries.get(self.cursor()) {
             render_preview(entry, data, preview, buf, ctx);
+        }
+    }
+
+    fn render_usage_table(
+        &mut self,
+        list: Rect,
+        buf: &mut Buffer,
+        ctx: &mut RenderCtx,
+        data: &UsageBoard,
+        heading: &str,
+    ) {
+        let theme = ctx.theme;
+        let cursor = self.cursor();
+        let value_of = |entry: &Entry| {
+            entry.ranked.first().map_or_else(
+                || ("No visible readings".to_string(), Tone::Muted),
+                |&index| {
+                    let row = &data.rows[index];
+                    (text::truncate(&row.value, 32), row.severity)
+                },
+            )
+        };
+        let total = list.width.saturating_sub(3) as usize;
+        let value_w = self
+            .entries
+            .iter()
+            .map(|entry| text::width(&value_of(entry).0))
+            .max()
+            .unwrap_or(0)
+            .max(text::width(heading))
+            .min(total.saturating_sub(10).max(1));
+        let left_w = total.saturating_sub(value_w + 2).max(8);
+        let account_nat = self
+            .entries
+            .iter()
+            .map(|entry| text::width(&entry.account_text))
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let reading_nat = self
+            .entries
+            .iter()
+            .map(|entry| text::width(&entry.reading_text))
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let (account_w, reading_w) = if account_nat + reading_nat + 2 <= left_w {
+            (account_nat, reading_nat)
+        } else {
+            let avail = left_w.saturating_sub(2).max(8);
+            let account_w = (avail * account_nat / (account_nat + reading_nat)).clamp(4, avail - 4);
+            (account_w, avail - account_w)
+        };
+        let text_x = list.x + 3;
+        let reading_x = text_x + account_w as u16 + 2;
+        let value_x = reading_x + reading_w as u16 + 2;
+        let head_style = theme.secondary().bg(theme.canvas);
+        buf.set_string(text_x, list.y, "Account", head_style);
+        buf.set_string(reading_x, list.y, "Reading", head_style);
+        buf.set_string(value_x, list.y, heading, head_style);
+
+        enum TableRow {
+            Header(String),
+            Entry(usize, Vec<String>, Vec<String>),
+        }
+        let mut rows: Vec<TableRow> = Vec::new();
+        let mut last_provider: Option<&str> = None;
+        for (index, entry) in self.entries.iter().enumerate() {
+            if last_provider != Some(entry.provider.as_str()) {
+                rows.push(TableRow::Header(entry.provider.clone()));
+                last_provider = Some(entry.provider.as_str());
+            }
+            let mut account_lines = text::wrap(&entry.account_text, account_w);
+            if account_lines.is_empty() {
+                account_lines.push(String::new());
+            }
+            let mut reading_lines = text::wrap(&entry.reading_text, reading_w);
+            if reading_lines.is_empty() {
+                reading_lines.push(String::new());
+            }
+            rows.push(TableRow::Entry(index, account_lines, reading_lines));
+        }
+        let heights: Vec<usize> = rows
+            .iter()
+            .map(|row| match row {
+                TableRow::Header(_) => 1,
+                TableRow::Entry(_, a, r) => a.len().max(r.len()).max(1),
+            })
+            .collect();
+        let starts: Vec<usize> = heights
+            .iter()
+            .scan(0usize, |acc, h| {
+                let start = *acc;
+                *acc += h;
+                Some(start)
+            })
+            .collect();
+        let viewport = list.height.saturating_sub(1) as usize;
+        if viewport > 0 {
+            if let Some(pos) = rows
+                .iter()
+                .position(|row| matches!(row, TableRow::Entry(i, _, _) if *i == cursor))
+            {
+                let start = starts[pos];
+                let end = start + heights[pos];
+                if start < self.table_scroll {
+                    self.table_scroll = start;
+                } else if end > self.table_scroll + viewport {
+                    self.table_scroll = end.saturating_sub(viewport);
+                }
+            }
+            let max_scroll = starts
+                .last()
+                .map(|s| s + heights.last().copied().unwrap_or(0))
+                .unwrap_or(0)
+                .saturating_sub(viewport);
+            self.table_scroll = self.table_scroll.min(max_scroll);
+        }
+        let body = Rect::new(
+            list.x,
+            list.y + 1,
+            list.width,
+            list.height.saturating_sub(1),
+        );
+        ctx.control(ROWS, body, false);
+        ctx.scrollable(ROWS, body);
+        let focused = ctx.interaction.focused(ROWS);
+        for (pos, row) in rows.iter().enumerate() {
+            let start = starts[pos];
+            if start + heights[pos] <= self.table_scroll {
+                continue;
+            }
+            if start >= self.table_scroll + viewport {
+                break;
+            }
+            let y = body.y + (start - self.table_scroll) as u16;
+            match row {
+                TableRow::Header(provider) => {
+                    buf.set_string(text_x, y, provider, theme.secondary().bg(theme.canvas));
+                }
+                TableRow::Entry(index, account_lines, reading_lines) => {
+                    let entry = &self.entries[*index];
+                    let height = heights[pos] as u16;
+                    let row_rect = Rect::new(list.x, y, list.width, height);
+                    let rid = ROWS.part(PartRef::item(Part::ROW, ItemKey::index(*index)));
+                    let mut state = ctx.child_state(ROWS, rid, *index == cursor);
+                    state.selected = *index == cursor;
+                    state.focused = focused && *index == cursor;
+                    let style = theme.row(state, theme.canvas);
+                    for line_no in 0..height {
+                        let ly = y + line_no;
+                        if ly >= body.bottom() {
+                            break;
+                        }
+                        buf.set_style(Rect::new(list.x, ly, list.width, 1), style);
+                    }
+                    if state.focused {
+                        buf.set_string(
+                            list.x + 1,
+                            y,
+                            theme.gutter_symbol(state),
+                            theme.gutter(state, theme.canvas, false),
+                        );
+                    }
+                    let (value, tone) = value_of(entry);
+                    for (line_no, text_line) in account_lines.iter().enumerate() {
+                        let ly = y + line_no as u16;
+                        if ly >= body.bottom() {
+                            break;
+                        }
+                        buf.set_string(text_x, ly, text_line, style);
+                    }
+                    for (line_no, text_line) in reading_lines.iter().enumerate() {
+                        let ly = y + line_no as u16;
+                        if ly >= body.bottom() {
+                            break;
+                        }
+                        buf.set_string(reading_x, ly, text_line, style);
+                    }
+                    if y < body.bottom() {
+                        let value_style = Style::new()
+                            .fg(theme.tone(tone))
+                            .bg(style.bg.unwrap_or(theme.canvas));
+                        buf.set_string(value_x, y, &value, value_style);
+                    }
+                    ctx.register_part(
+                        ROWS,
+                        PartRef::item(Part::ROW, ItemKey::index(*index)),
+                        row_rect,
+                    );
+                }
+            }
         }
     }
 }

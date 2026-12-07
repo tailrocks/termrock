@@ -370,6 +370,147 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
     ));
 }
 
+#[test]
+fn all_usage_table_groups_by_provider_wraps_and_aligns_values() {
+    use jackin_console::usage_connections::{
+        BoardEdit, BoardMetric, BoardProvider, BoardSettings, UsageBoard,
+    };
+    let scenario = Scenario::AccountsMixed;
+    let mut world = world_for(scenario);
+    let backend = Arc::new(Boundary {
+        pending: Mutex::default(),
+        sim: SimBackend::shared(),
+    });
+    world.backend = backend.clone();
+    let mut app = app_with(scenario, world);
+    app.go(Go::Usage { select: None });
+    screen(&mut app);
+    let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
+    let settings = BoardSettings {
+        flags: vec![("remaining", "Remaining", true)],
+        warning: 35,
+        critical: 10,
+        hidden: vec![],
+        proxy: false,
+    };
+    let entry = |id: &str, provider: &str, label: &str| UsageEntry {
+        id: id.into(),
+        provider: provider.into(),
+        label: label.into(),
+        summary: Box::default(),
+        details: vec![],
+        resets: vec![],
+        hub: None,
+        region: None,
+        device_login: false,
+    };
+    let metric = |provider: &str, account: &str, label: &str, value: &str| BoardMetric {
+        member_preferences: Vec::new(),
+        account: Some(account.into()),
+        members: vec![],
+        provider: provider.into(),
+        metric: label.into(),
+        title: label.into(),
+        label: label.into(),
+        bounded: true,
+        value: value.into(),
+        exact_value: String::new(),
+        group: provider.into(),
+        bar: None,
+        severity: termrock::theme::Tone::Normal,
+        reset: None,
+        inspector: vec![],
+        details: vec![],
+        pinned: false,
+    };
+    let long_account = "Alexander Verylongaccountname Person";
+    let long_reading = "Weekly session usage window";
+    let mut data = UsageBoard {
+        providers: vec![
+            BoardProvider {
+                id: "claude".into(),
+                name: "Claude".into(),
+                accounts: vec![entry("a1", "claude", long_account)],
+                unavailable_reason: None,
+            },
+            BoardProvider {
+                id: "zai".into(),
+                name: "ZAI".into(),
+                accounts: vec![entry("a2", "zai", "Work")],
+                unavailable_reason: None,
+            },
+        ],
+        priority: false,
+        summary: "All Usage".into(),
+        notices: vec![],
+        attention: vec![],
+        empty: false,
+        alerts: vec![],
+        rows: vec![
+            metric("zai", "a2", "Session", "90% remaining"),
+            metric("claude", "a1", long_reading, "10% remaining"),
+        ],
+        share: "{}".into(),
+        settings,
+    };
+    let active = std::cell::Cell::new(ticket);
+    let send = |app: &mut jackin_console::app::App, d: &UsageBoard| {
+        app.deliver(&Msg::UsageConnection {
+            ticket: active.get(),
+            update: UsageUpdate::Board(Box::new(d.clone())),
+        });
+    };
+    // Land on Priority first, then switch to All Usage through the real button.
+    data.priority = true;
+    send(&mut app, &data);
+    activate(&mut app, "usage.connected_board", "switch");
+    let (ticket, action) = backend.pending.lock().unwrap().pop().unwrap();
+    assert!(matches!(
+        action,
+        UsageAction::Board {
+            priority: false,
+            edit: BoardEdit::Read
+        }
+    ));
+    active.set(ticket);
+    data.priority = false;
+    send(&mut app, &data);
+
+    for width in [80u16, 120] {
+        let shown = screen_at(&mut app, width, 40);
+        assert!(shown.contains("Claude"), "width {width}:\n{shown}");
+        assert!(shown.contains("ZAI"), "width {width}:\n{shown}");
+        assert!(shown.contains("Account"), "width {width}:\n{shown}");
+        assert!(shown.contains("Reading"), "width {width}:\n{shown}");
+        // Left block wraps instead of ellipsis-truncating.
+        for line in shown.lines() {
+            if line.contains("Alexander")
+                || line.contains("Verylongaccountname")
+                || line.contains("Weekly")
+            {
+                assert!(!line.contains('…'), "width {width}: {line}");
+            }
+        }
+        assert!(shown.contains("Alexander"), "width {width}:\n{shown}");
+        assert!(shown.contains("Person"), "width {width}:\n{shown}");
+        assert!(shown.contains("Weekly"), "width {width}:\n{shown}");
+        assert!(shown.contains("window"), "width {width}:\n{shown}");
+        // One aligned Value start column across providers.
+        let value_start = |needle: &str, account: &str| {
+            shown
+                .lines()
+                .find(|line| line.contains(needle) && line.contains(account))
+                .and_then(|line| line.find(needle).map(|byte| line[..byte].chars().count()))
+                .unwrap_or_else(|| panic!("{needle} row missing at width {width}:\n{shown}"))
+        };
+        assert_eq!(
+            value_start("10% remaining", "Alexander"),
+            value_start("90% remaining", "Work"),
+            "width {width}:\n{shown}"
+        );
+    }
+}
+
 #[path = "usage_connections/flows.rs"]
 mod flows;
 #[path = "usage_connections/management.rs"]

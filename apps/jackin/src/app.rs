@@ -944,7 +944,7 @@ impl App {
     fn build_host_menu(route: Route, world: &World) -> Menus<HostCmd> {
         use HostCmd::{Press, Quit};
         let k = |c: char| Press(plain(KeyCode::Char(c)));
-        let file: Vec<(MenuItem, HostCmd)> = match route {
+        let mut file: Vec<(MenuItem, HostCmd)> = match route {
             Route::Manager => vec![
                 (MenuItem::new("New workspace…").shortcut("n"), k('n')),
                 (MenuItem::new("Edit workspace…").shortcut("e"), k('e')),
@@ -964,7 +964,6 @@ impl App {
                     MenuItem::new("Refresh").shortcut("F5").separator(),
                     Press(plain(KeyCode::F(5))),
                 ),
-                (MenuItem::new("Quit").shortcut("Ctrl+Q"), Quit),
             ],
             Route::Editor | Route::Settings => vec![
                 (
@@ -1030,6 +1029,15 @@ impl App {
                 Press(plain(KeyCode::Esc)),
             )],
         };
+        if let Some((last, _)) = file.last_mut() {
+            last.separator_after = true;
+        }
+        let quit_shortcut = if cfg!(target_os = "macos") {
+            "Cmd+Q"
+        } else {
+            "Ctrl+Q"
+        };
+        file.push((MenuItem::new("Quit jackin").shortcut(quit_shortcut), Quit));
         let mut go = vec![
             (
                 MenuItem::new("Workspace manager").shortcut("Esc"),
@@ -2959,5 +2967,57 @@ impl shell::KeyHost for App {
 
     fn note(&mut self, text: &str) {
         self.set_status(text, Tone::Secondary);
+    }
+}
+
+#[cfg(all(test, feature = "demo"))]
+mod tests {
+    use super::*;
+    use crate::fixtures::{Scenario, world_for};
+
+    #[test]
+    fn file_menu_ends_with_quit_jackin_after_separator_on_host_routes() {
+        let world = world_for(Scenario::AccountsMixed);
+        let shortcut = if cfg!(target_os = "macos") {
+            "Cmd+Q"
+        } else {
+            "Ctrl+Q"
+        };
+        for route in [
+            Route::Usage,
+            Route::Manager,
+            Route::Accounts,
+            Route::Roles,
+            Route::Doctor,
+        ] {
+            let menus = App::build_host_menu(route, &world);
+            let items = menus.items(0);
+            let last = items.last().expect("file menu items");
+            assert_eq!(last.item.label, "Quit jackin", "route {route:?}");
+            assert_eq!(last.shortcut.as_deref(), Some(shortcut), "route {route:?}");
+            assert!(
+                items[items.len() - 2].separator_after,
+                "route {route:?}: separator before Quit"
+            );
+            assert_eq!(
+                menus.get(0, items.len() - 1),
+                Some(HostCmd::Quit),
+                "route {route:?}"
+            );
+            let golden: Vec<String> = items
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{}{}",
+                        item.item.label,
+                        if item.separator_after { " |" } else { "" }
+                    )
+                })
+                .collect();
+            assert!(
+                golden.join("\n").ends_with("Quit jackin"),
+                "route {route:?}: {golden:?}"
+            );
+        }
     }
 }

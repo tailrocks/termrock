@@ -99,6 +99,9 @@ impl QuitKeys {
         if self.ctrl_q && key.ctrl_char('q') {
             return Some(LeaveKey::Quit);
         }
+        if key.cmd() && matches!(key.code, KeyCode::Char('q' | 'Q')) {
+            return Some(LeaveKey::Quit);
+        }
         if let Some(c) = self.letter
             && key.is_char(c)
             && letters_allowed(cx)

@@ -1126,10 +1126,12 @@ fn all_usage_compares_limits_per_account_and_preserves_the_selected_identity() {
         data.rows[4].value = "31% remaining".into();
         flow.deliver(ticket, UsageUpdate::Board(Box::new(data.clone())));
         let shown = flow.shown();
+        assert!(shown.contains("ChatGPT"), "{shown}");
+        assert!(shown.contains("Claude"), "{shown}");
         for (label, value) in [
-            ("ChatGPT · Personal · Session", "66% remaining"),
-            ("Claude · Personal · Session", "31% remaining"),
-            ("Team · Session", "<1% remaining"),
+            ("Personal", "66% remaining"),
+            ("Personal", "31% remaining"),
+            ("Team", "<1% remaining"),
             ("Offline", "No visible readings"),
         ] {
             assert!(
@@ -1163,11 +1165,9 @@ fn all_usage_compares_limits_per_account_and_preserves_the_selected_identity() {
         );
         data.rows.rotate_left(2);
         flow.deliver(ticket, UsageUpdate::Board(Box::new(data)));
-        assert!(
-            flow.shown()
-                .lines()
-                .any(|line| line.contains("▎") && line.contains("Team · Session"))
-        );
+        assert!(flow.shown().lines().any(|line| {
+            line.contains("▎") && line.contains("Team") && line.contains("Session")
+        }));
     }
 }
 
