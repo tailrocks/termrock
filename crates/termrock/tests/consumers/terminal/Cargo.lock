@@ -1415,7 +1415,7 @@ dependencies = [
 [[package]]
 name = "termpane"
 version = "0.1.1"
-source = "git+https://github.com/tailrocks/termpane?rev=d05d114bdce504d184b00836376a350851806f61#d05d114bdce504d184b00836376a350851806f61"
+source = "git+https://github.com/tailrocks/termpane?rev=c4be70285cc8fbd8a1f0655ea82b343ea7cce69b#c4be70285cc8fbd8a1f0655ea82b343ea7cce69b"
 dependencies = [
  "compact_str 0.10.0",
  "smallvec",
