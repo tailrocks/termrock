@@ -21,8 +21,10 @@ pub(super) struct Board {
     ticket: Option<Ticket>,
     next_tick: i64,
     managing_account: bool,
+    missed_update: bool,
     pub(super) account: super::super::accounts::connections::Connections,
     pub(super) priority: bool,
+    default_tab: bool,
     refresh_error: Option<String>,
     pub(super) data: Option<UsageBoard>,
     view: View,
@@ -80,11 +82,27 @@ fn note(lines: Vec<String>) -> FormField {
     .wrap(true)
 }
 
+fn board_status<'a>(
+    view: &'a View,
+    has_data: bool,
+    refresh_error: Option<&'a str>,
+) -> dashboard::Status<'a> {
+    use dashboard::Status;
+    match view {
+        View::Loading if has_data => Status::Updating,
+        View::Loading => Status::Loading,
+        View::Error(error) => Status::Error(error),
+        _ => refresh_error.map_or(Status::Ready, Status::Error),
+    }
+}
+
 impl Board {
     pub(super) fn open(&mut self, w: &mut World, cx: &mut Cx, priority: Option<bool>) {
         self.next_tick = w.now_ms().saturating_add(30_000);
         self.managing_account = false;
+        self.missed_update = false;
         self.priority = priority.unwrap_or(true);
+        self.default_tab = priority.is_none();
         self.ticket = Some(w.next_ticket());
         self.data = None;
         self.refresh_error = None;
@@ -121,17 +139,11 @@ impl Board {
         buf: &mut ratatui::buffer::Buffer,
         ctx: &mut termrock::ui::ctx::RenderCtx,
     ) {
-        use dashboard::Status;
-
-        let status = match &self.view {
-            View::Loading if self.data.is_some() => Status::Updating,
-            View::Loading => Status::Loading,
-            View::Error(error) => Status::Error(error),
-            _ => self
-                .refresh_error
-                .as_deref()
-                .map_or(Status::Ready, Status::Error),
-        };
+        let status = board_status(
+            &self.view,
+            self.data.is_some(),
+            self.refresh_error.as_deref(),
+        );
         self.dashboard
             .render_content(area, buf, ctx, self.priority, self.data.as_ref(), status);
     }
@@ -142,17 +154,11 @@ impl Board {
         buf: &mut ratatui::buffer::Buffer,
         ctx: &mut termrock::ui::ctx::RenderCtx,
     ) {
-        use dashboard::Status;
-
-        let status = match &self.view {
-            View::Loading if self.data.is_some() => Status::Updating,
-            View::Loading => Status::Loading,
-            View::Error(error) => Status::Error(error),
-            _ => self
-                .refresh_error
-                .as_deref()
-                .map_or(Status::Ready, Status::Error),
-        };
+        let status = board_status(
+            &self.view,
+            self.data.is_some(),
+            self.refresh_error.as_deref(),
+        );
         self.local_profiles
             .render(area, buf, ctx, self.data.as_ref(), status);
     }
@@ -175,8 +181,13 @@ impl Board {
         }
     }
 
-    pub(super) fn open_connect(&mut self, w: &mut World, cx: &mut Cx) {
+    fn begin_account_modal(&mut self) {
         self.managing_account = true;
+        self.missed_update = false;
+    }
+
+    pub(super) fn open_connect(&mut self, w: &mut World, cx: &mut Cx) {
+        self.begin_account_modal();
         self.account.add(w, cx, None);
     }
 
@@ -221,15 +232,10 @@ impl Board {
             }
             _ => {}
         }
-        if let Some((action, button)) = self
-            .local_profiles
-            .buttons
-            .iter_mut()
-            .find(|(_, button)| cx.focus.is(button.id))
+        if let Some((outcome, activate)) =
+            dashboard::button_key(&mut self.local_profiles.buttons, key, cx.focus.current())
         {
-            let (outcome, activate) = button.on_key(key);
-            let action = *action;
-            if activate {
+            if let Some(action) = activate {
                 return match action {
                     "open_linked" => (Outcome::Changed, self.selected_local_linked_account()),
                     "add" => {
@@ -294,15 +300,10 @@ impl Board {
         if let Some(action) = action {
             return self.action(action, vec![], w, cx);
         }
-        if let Some((action, button)) = self
-            .dashboard
-            .buttons
-            .iter_mut()
-            .find(|(_, button)| cx.focus.is(button.id))
+        if let Some((outcome, activate)) =
+            dashboard::button_key(&mut self.dashboard.buttons, key, cx.focus.current())
         {
-            let (outcome, activate) = button.on_key(key);
-            let action = *action;
-            return if activate {
+            return if let Some(action) = activate {
                 self.action(action, vec![], w, cx)
             } else {
                 outcome
@@ -349,6 +350,16 @@ impl Board {
 
     pub(super) fn account_closed(&mut self, w: &mut World) {
         self.managing_account = false;
+        let missed = std::mem::take(&mut self.missed_update);
+        if matches!(self.view, View::Loading) && missed && self.ticket.is_some() {
+            let edit = if self.data.is_none() && self.default_tab {
+                BoardEdit::DefaultTab
+            } else {
+                BoardEdit::Read
+            };
+            self.request_reload(w, edit);
+            return;
+        }
         self.refreshed(w);
     }
 
@@ -360,9 +371,13 @@ impl Board {
             )
             && self.ticket.is_some()
         {
-            self.ticket = Some(w.next_ticket());
-            self.request(w, BoardEdit::Read);
+            self.request_reload(w, BoardEdit::Read);
         }
+    }
+
+    fn request_reload(&mut self, w: &mut World, edit: BoardEdit) {
+        self.ticket = Some(w.next_ticket());
+        self.request(w, edit);
     }
 
     fn request(&self, w: &World, edit: BoardEdit) {
@@ -776,8 +791,15 @@ impl Board {
         is_local: bool,
         is_execution: bool,
     ) -> Outcome {
-        if self.managing_account
-            || self.ticket != Some(ticket)
+        if self.managing_account {
+            if self.ticket == Some(ticket)
+                && matches!(update, UsageUpdate::Board(_) | UsageUpdate::Failed(_))
+            {
+                self.missed_update = true;
+            }
+            return Outcome::Ignored;
+        }
+        if self.ticket != Some(ticket)
             || !matches!(
                 self.view,
                 View::Loading
@@ -823,6 +845,7 @@ impl Board {
                     _ => true,
                 };
                 self.priority = data.priority;
+                self.default_tab = false;
                 for alert in &data.alerts {
                     cx.status(alert.clone());
                 }
@@ -950,13 +973,14 @@ impl Board {
                         .and_then(|data| data.providers.get(index))
                     && provider.connection_unavailable().is_none()
                 {
-                    self.managing_account = true;
-                    self.account.add(w, cx, Some(&provider.id));
+                    let provider_id = provider.id.clone();
+                    self.begin_account_modal();
+                    self.account.add(w, cx, Some(&provider_id));
                 }
                 return Outcome::Changed;
             }
             ("add", _) => {
-                self.managing_account = true;
+                self.begin_account_modal();
                 self.account.add(w, cx, None);
                 return Outcome::Changed;
             }
@@ -967,7 +991,7 @@ impl Board {
                     .get(self.dashboard.cursor())
                     .and_then(|entry| entry.account.clone())
                 {
-                    self.managing_account = true;
+                    self.begin_account_modal();
                     self.account.show(account, w, cx);
                 }
                 return Outcome::Changed;
@@ -977,9 +1001,10 @@ impl Board {
                     .data
                     .as_ref()
                     .and_then(|d| d.attention.get(choose(&values, "attention")))
+                    .cloned()
                 {
-                    self.managing_account = true;
-                    self.account.show(a.clone(), w, cx);
+                    self.begin_account_modal();
+                    self.account.show(a, w, cx);
                 }
                 return Outcome::Changed;
             }
@@ -1018,6 +1043,7 @@ impl Board {
             }
             ("switch", _) => {
                 self.priority = !self.priority;
+                self.default_tab = false;
                 self.row = 0;
                 self.ticket = Some(w.next_ticket());
                 self.data = None;
@@ -1115,6 +1141,7 @@ impl Board {
                         && self.data.as_ref().is_some_and(|data| data.rows.is_empty()) =>
                 {
                     self.priority = false;
+                    self.default_tab = false;
                     self.ticket = Some(w.next_ticket());
                     self.data = None;
                     self.dashboard.reset();
@@ -1126,9 +1153,9 @@ impl Board {
                     let group = self.dashboard.cursor();
                     if let Some(entry) = self.dashboard.entries.get(group) {
                         if entry.indices.is_empty() {
-                            if let Some(account) = &entry.account {
-                                self.managing_account = true;
-                                self.account.show(account.clone(), w, cx);
+                            if let Some(account) = entry.account.clone() {
+                                self.begin_account_modal();
+                                self.account.show(account, w, cx);
                             }
                             return Outcome::Changed;
                         } else if entry.indices.len() == 1 {
@@ -1168,16 +1195,19 @@ impl Board {
                         .as_ref()
                         .and_then(|data| data.providers.get(*index))
                     {
-                        if let Some(account) =
-                            provider.accounts.get(choose(&values, "provider_account"))
+                        if let Some(account) = provider
+                            .accounts
+                            .get(choose(&values, "provider_account"))
+                            .cloned()
                         {
-                            self.managing_account = true;
-                            self.account.show(account.clone(), w, cx);
+                            self.begin_account_modal();
+                            self.account.show(account, w, cx);
                             return Outcome::Changed;
                         }
                         if provider.connection_unavailable().is_none() {
-                            self.managing_account = true;
-                            self.account.add(w, cx, Some(&provider.id));
+                            let provider_id = provider.id.clone();
+                            self.begin_account_modal();
+                            self.account.add(w, cx, Some(&provider_id));
                             return Outcome::Changed;
                         }
                     }

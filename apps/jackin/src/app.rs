@@ -1043,38 +1043,29 @@ impl App {
             "Ctrl+Q"
         };
         file.push((MenuItem::new("Quit jackin").shortcut(quit_shortcut), Quit));
-        let mut go = if world.backend.usage_connections().is_some() {
-            vec![
-                (
-                    MenuItem::new("Workspace manager").shortcut("Esc"),
-                    HostCmd::Manager,
-                ),
-                (
-                    MenuItem::new("Accounts & Usage").shortcut("c"),
-                    HostCmd::Accounts,
-                ),
-                (
-                    MenuItem::new("Global settings").shortcut("s"),
-                    HostCmd::Settings,
-                ),
-            ]
+        let unified_usage = world.backend.usage_connections().is_some();
+        let accounts_label = if unified_usage {
+            "Accounts & Usage"
         } else {
-            vec![
-                (
-                    MenuItem::new("Workspace manager").shortcut("Esc"),
-                    HostCmd::Manager,
-                ),
-                (
-                    MenuItem::new("Account & Usage Center").shortcut("c"),
-                    HostCmd::Accounts,
-                ),
-                (MenuItem::new("Usage").shortcut("u"), HostCmd::Usage),
-                (
-                    MenuItem::new("Global settings").shortcut("s"),
-                    HostCmd::Settings,
-                ),
-            ]
+            "Account & Usage Center"
         };
+        let mut go = vec![
+            (
+                MenuItem::new("Workspace manager").shortcut("Esc"),
+                HostCmd::Manager,
+            ),
+            (
+                MenuItem::new(accounts_label).shortcut("c"),
+                HostCmd::Accounts,
+            ),
+        ];
+        if !unified_usage {
+            go.push((MenuItem::new("Usage").shortcut("u"), HostCmd::Usage));
+        }
+        go.push((
+            MenuItem::new("Global settings").shortcut("s"),
+            HostCmd::Settings,
+        ));
         if world.surfaces.roles.is_some() {
             go.push((MenuItem::new("Roles").shortcut("R"), HostCmd::Roles));
         }

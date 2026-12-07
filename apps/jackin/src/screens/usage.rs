@@ -155,6 +155,21 @@ impl Lens {
     }
 }
 
+fn lens_hints(enter_label: &'static str, extra: Option<Hint>) -> Vec<Hint> {
+    let mut hints = vec![
+        hint("1-4", "Lens"),
+        hint("↑↓", "Move"),
+        hint("Enter", enter_label),
+    ];
+    hints.extend(extra);
+    hints.extend([
+        hint("r", "Refresh"),
+        hint("n", "Connect…"),
+        hint("Esc", "Back"),
+    ]);
+    hints
+}
+
 #[derive(Default)]
 pub struct UsageScreen {
     board: board::Board,
@@ -1306,31 +1321,9 @@ impl Page<Jackin> for UsageScreen {
     fn hints(&self, focus: Option<WidgetId>, w: &World) -> Vec<Hint> {
         if w.backend.usage_connections().is_some() {
             return match self.lens {
-                Lens::Priority => vec![
-                    hint("1-4", "Lens"),
-                    hint("↑↓", "Move"),
-                    hint("Enter", "Details"),
-                    hint("r", "Refresh"),
-                    hint("n", "Connect…"),
-                    hint("Esc", "Back"),
-                ],
-                Lens::AllAccounts => vec![
-                    hint("1-4", "Lens"),
-                    hint("↑↓", "Move"),
-                    hint("Enter", "Readings"),
-                    hint("m", "Manage"),
-                    hint("r", "Refresh"),
-                    hint("n", "Connect…"),
-                    hint("Esc", "Back"),
-                ],
-                Lens::LocalProfiles => vec![
-                    hint("1-4", "Lens"),
-                    hint("↑↓", "Move"),
-                    hint("Enter", "Open account"),
-                    hint("r", "Refresh"),
-                    hint("n", "Connect…"),
-                    hint("Esc", "Back"),
-                ],
+                Lens::Priority => lens_hints("Details", None),
+                Lens::AllAccounts => lens_hints("Readings", Some(hint("m", "Manage"))),
+                Lens::LocalProfiles => lens_hints("Open account", None),
                 Lens::Execution => {
                     let mut h = vec![hint("1-4", "Lens")];
                     h.extend(self.execution.hints(focus, w));

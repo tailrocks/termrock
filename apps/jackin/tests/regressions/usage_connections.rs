@@ -8,7 +8,9 @@ use jackin_console::launch::{LaunchFeed, LaunchTarget};
 use jackin_console::panes::{PaneBody, PaneRequest, PaneSpawn};
 use jackin_console::screens::Go;
 use jackin_console::sim::SimBackend;
-use jackin_console::usage_connections::{UsageAction, UsageConnections, UsageEntry, UsageUpdate};
+use jackin_console::usage_connections::{
+    UsageAction, UsageBoard, UsageConnections, UsageEntry, UsageUpdate,
+};
 use jackin_console::world::{Msg, World};
 use std::sync::{
     Arc, Mutex,
@@ -67,8 +69,7 @@ fn activate(app: &mut jackin_console::app::App, root: &str, target: &str) {
     panic!("{target} unreachable by keyboard");
 }
 
-fn accounts_with_usage() -> (jackin_console::app::App, Arc<Boundary>) {
-    let scenario = Scenario::AccountsMixed;
+fn setup_boundary(scenario: Scenario) -> (jackin_console::app::App, Arc<Boundary>) {
     let mut world = world_for(scenario);
     let backend = Arc::new(Boundary {
         pending: Mutex::default(),
@@ -76,10 +77,58 @@ fn accounts_with_usage() -> (jackin_console::app::App, Arc<Boundary>) {
         sim: SimBackend::shared(),
     });
     world.backend = backend.clone();
-    let mut app = app_with(scenario, world);
+    (app_with(scenario, world), backend)
+}
+
+fn accounts_with_usage() -> (jackin_console::app::App, Arc<Boundary>) {
+    let (mut app, backend) = setup_boundary(Scenario::AccountsMixed);
     app.go(Go::Accounts { select: None });
     screen(&mut app);
     (app, backend)
+}
+
+fn usage_entry(id: &str, provider: &str, label: &str) -> UsageEntry {
+    UsageEntry {
+        id: id.into(),
+        provider: provider.into(),
+        label: label.into(),
+        summary: Box::default(),
+        details: vec![],
+        resets: vec![],
+        hub: None,
+        region: None,
+        device_login: false,
+        linked_profiles: vec![],
+    }
+}
+
+fn board_metric(
+    provider: &str,
+    account: Option<&str>,
+    metric: &str,
+    title: &str,
+    label: &str,
+    value: &str,
+) -> jackin_console::usage_connections::BoardMetric {
+    jackin_console::usage_connections::BoardMetric {
+        member_preferences: Vec::new(),
+        account: account.map(str::to_owned),
+        members: vec![],
+        provider: provider.into(),
+        metric: metric.into(),
+        title: title.into(),
+        label: label.into(),
+        bounded: true,
+        value: value.into(),
+        exact_value: String::new(),
+        group: provider.into(),
+        bar: None,
+        severity: termrock::theme::Tone::Normal,
+        reset: None,
+        inspector: vec![],
+        details: vec![],
+        pinned: false,
+    }
 }
 
 fn empty_board(priority: bool) -> jackin_console::usage_connections::UsageBoard {
@@ -158,16 +207,8 @@ fn lens_bar_switches_between_priority_all_local_and_execution() {
 
 #[test]
 fn keyboard_connection_shows_usage_and_ignores_a_cancelled_reply() {
-    let scenario = Scenario::AccountsMixed;
-    let mut world = world_for(scenario);
-    let grants = world.accounts.clone();
-    let backend = Arc::new(Boundary {
-        pending: Mutex::default(),
-        opened: AtomicUsize::new(0),
-        sim: SimBackend::shared(),
-    });
-    world.backend = backend.clone();
-    let mut app = app_with(scenario, world);
+    let (mut app, backend) = setup_boundary(Scenario::AccountsMixed);
+    let grants = app.world.accounts.clone();
     app.go(Go::Accounts { select: None });
     screen(&mut app);
     press(&mut app, "n");
@@ -194,18 +235,9 @@ fn keyboard_connection_shows_usage_and_ignores_a_cancelled_reply() {
     assert!(
         matches!(backend.pending.lock().unwrap().pop(),Some((_,UsageAction::Submit(key))) if key.expose()=="testkey")
     );
-    let saved = UsageUpdate::Saved(UsageEntry {
-        id: "42".into(),
-        label: "Work".into(),
-        provider: "zai".into(),
-        summary: Box::default(),
-        details: vec!["Session · 12% used".into()],
-        resets: vec![],
-        hub: None,
-        region: None,
-        device_login: false,
-        linked_profiles: vec![],
-    });
+    let mut saved = usage_entry("42", "zai", "Work");
+    saved.details = vec!["Session · 12% used".into()];
+    let saved = UsageUpdate::Saved(saved);
     app.deliver(&Msg::UsageConnection {
         ticket,
         update: saved.clone(),
@@ -228,16 +260,8 @@ fn keyboard_connection_shows_usage_and_ignores_a_cancelled_reply() {
 
 #[test]
 fn dashboard_keyboard_hides_restores_and_persists_settings() {
-    use jackin_console::usage_connections::{BoardEdit, BoardMetric, BoardSettings, UsageBoard};
-    let scenario = Scenario::AccountsMixed;
-    let mut world = world_for(scenario);
-    let backend = Arc::new(Boundary {
-        pending: Mutex::default(),
-        opened: AtomicUsize::new(0),
-        sim: SimBackend::shared(),
-    });
-    world.backend = backend.clone();
-    let mut app = app_with(scenario, world);
+    use jackin_console::usage_connections::BoardEdit;
+    let (mut app, backend) = setup_boundary(Scenario::AccountsMixed);
     app.go(Go::Usage { select: None });
     screen(&mut app);
 
@@ -249,43 +273,22 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
             edit: BoardEdit::DefaultTab
         }
     ));
-    let mut data = UsageBoard {
-        providers: vec![],
-        priority: true,
-        summary: "Two hours to reset".into(),
-        notices: vec![],
-        attention: vec![],
-        empty: false,
-        alerts: vec![],
-        rows: vec![BoardMetric {
-            member_preferences: Vec::new(),
-            account: Some("owned".into()),
-            members: vec![],
-            provider: "zai".into(),
-            metric: "session".into(),
-            title: "Work quota".into(),
-            label: "Session".into(),
-            bounded: true,
-            value: "0% remaining".into(),
-            exact_value: String::new(),
-            group: "Pinned".into(),
-            bar: Some((0, None)),
-            severity: termrock::theme::Tone::Warning,
-            reset: None,
-            inspector: vec![],
-            details: vec!["Last good response".into()],
-            pinned: true,
-        }],
-        share: "{}".into(),
-        settings: BoardSettings {
-            flags: vec![("remaining", "Remaining", true)],
-            warning: 35,
-            critical: 10,
-            hidden: vec![],
-            proxy: false,
-        },
-        local_profiles: vec![],
-    };
+    let mut data = empty_board(true);
+    data.summary = "Two hours to reset".into();
+    let mut row = board_metric(
+        "zai",
+        Some("owned"),
+        "session",
+        "Work quota",
+        "Session",
+        "0% remaining",
+    );
+    row.group = "Pinned".into();
+    row.bar = Some((0, None));
+    row.severity = termrock::theme::Tone::Warning;
+    row.details = vec!["Last good response".into()];
+    row.pinned = true;
+    data.rows = vec![row];
     let active = std::cell::Cell::new(ticket);
     let pending = || {
         let (ticket, action) = backend.pending.lock().unwrap().pop()?;
@@ -335,18 +338,9 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
     ));
     data.rows = rows;
     send(&mut app, &data);
-    data.attention.push(UsageEntry {
-        id: "failed".into(),
-        provider: "claude".into(),
-        label: "Fix target".into(),
-        summary: Box::default(),
-        details: vec!["Sign in again required".into()],
-        resets: vec![],
-        hub: None,
-        region: None,
-        device_login: false,
-        linked_profiles: vec![],
-    });
+    let mut attn = usage_entry("failed", "claude", "Fix target");
+    attn.details = vec!["Sign in again required".into()];
+    data.attention.push(attn);
     send(&mut app, &data);
     activate(&mut app, ROOT, "more");
     activate(&mut app, ROOT, "fix");
@@ -354,18 +348,21 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
     let focus = app.shell.focus.current();
     send(&mut app, &data);
     assert_eq!(app.shell.focus.current(), focus);
-    press(&mut app, "esc");
-    assert!(matches!(pending(), Some((_, UsageAction::Cancel))));
-    assert!(matches!(
-        pending(),
-        Some((
-            _,
-            UsageAction::Board {
-                edit: BoardEdit::Read,
-                ..
-            }
-        ))
-    ));
+    let assert_cancel_reloads = |app: &mut jackin_console::app::App| {
+        press(app, "esc");
+        assert!(matches!(pending(), Some((_, UsageAction::Cancel))));
+        assert!(matches!(
+            pending(),
+            Some((
+                _,
+                UsageAction::Board {
+                    edit: BoardEdit::Read,
+                    ..
+                }
+            ))
+        ));
+    };
+    assert_cancel_reloads(&mut app);
     send(&mut app, &data);
     assert!(screen(&mut app).contains("0% remaining"));
     activate(&mut app, ROOT, "save");
@@ -375,18 +372,7 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
     send(&mut app, &data);
     activate(&mut app, ROOT, "add");
     assert!(screen(&mut app).contains("Add usage account"));
-    press(&mut app, "esc");
-    assert!(matches!(pending(), Some((_, UsageAction::Cancel))));
-    assert!(matches!(
-        pending(),
-        Some((
-            _,
-            UsageAction::Board {
-                edit: BoardEdit::Read,
-                ..
-            }
-        ))
-    ));
+    assert_cancel_reloads(&mut app);
     send(&mut app, &data);
     activate(&mut app, ROOT, "more");
     activate(&mut app, ROOT, "settings");
@@ -412,90 +398,47 @@ fn dashboard_keyboard_hides_restores_and_persists_settings() {
 
 #[test]
 fn all_usage_table_groups_by_provider_wraps_and_aligns_values() {
-    use jackin_console::usage_connections::{
-        BoardEdit, BoardMetric, BoardProvider, BoardSettings, UsageBoard,
-    };
-    let scenario = Scenario::AccountsMixed;
-    let mut world = world_for(scenario);
-    let backend = Arc::new(Boundary {
-        pending: Mutex::default(),
-        opened: AtomicUsize::new(0),
-        sim: SimBackend::shared(),
-    });
-    world.backend = backend.clone();
-    let mut app = app_with(scenario, world);
+    use jackin_console::usage_connections::{BoardEdit, BoardProvider};
+    let (mut app, backend) = setup_boundary(Scenario::AccountsMixed);
     app.go(Go::Usage { select: None });
     screen(&mut app);
     let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
-    let settings = BoardSettings {
-        flags: vec![("remaining", "Remaining", true)],
-        warning: 35,
-        critical: 10,
-        hidden: vec![],
-        proxy: false,
-    };
-    let entry = |id: &str, provider: &str, label: &str| UsageEntry {
-        id: id.into(),
-        provider: provider.into(),
-        label: label.into(),
-        summary: Box::default(),
-        details: vec![],
-        resets: vec![],
-        hub: None,
-        region: None,
-        device_login: false,
-        linked_profiles: vec![],
-    };
-    let metric = |provider: &str, account: &str, label: &str, value: &str| BoardMetric {
-        member_preferences: Vec::new(),
-        account: Some(account.into()),
-        members: vec![],
-        provider: provider.into(),
-        metric: label.into(),
-        title: label.into(),
-        label: label.into(),
-        bounded: true,
-        value: value.into(),
-        exact_value: String::new(),
-        group: provider.into(),
-        bar: None,
-        severity: termrock::theme::Tone::Normal,
-        reset: None,
-        inspector: vec![],
-        details: vec![],
-        pinned: false,
-    };
     let long_account = "Alexander Verylongaccountname Person";
     let long_reading = "Weekly session usage window";
-    let mut data = UsageBoard {
-        providers: vec![
-            BoardProvider {
-                id: "claude".into(),
-                name: "Claude".into(),
-                accounts: vec![entry("a1", "claude", long_account)],
-                unavailable_reason: None,
-            },
-            BoardProvider {
-                id: "zai".into(),
-                name: "ZAI".into(),
-                accounts: vec![entry("a2", "zai", "Work")],
-                unavailable_reason: None,
-            },
-        ],
-        priority: false,
-        summary: "All Usage".into(),
-        notices: vec![],
-        attention: vec![],
-        empty: false,
-        alerts: vec![],
-        rows: vec![
-            metric("zai", "a2", "Session", "90% remaining"),
-            metric("claude", "a1", long_reading, "10% remaining"),
-        ],
-        share: "{}".into(),
-        settings,
-        local_profiles: vec![],
-    };
+    let mut data = empty_board(false);
+    data.summary = "All Usage".into();
+    data.providers = vec![
+        BoardProvider {
+            id: "claude".into(),
+            name: "Claude".into(),
+            accounts: vec![usage_entry("a1", "claude", long_account)],
+            unavailable_reason: None,
+        },
+        BoardProvider {
+            id: "zai".into(),
+            name: "ZAI".into(),
+            accounts: vec![usage_entry("a2", "zai", "Work")],
+            unavailable_reason: None,
+        },
+    ];
+    data.rows = vec![
+        board_metric(
+            "zai",
+            Some("a2"),
+            "Session",
+            "Session",
+            "Session",
+            "90% remaining",
+        ),
+        board_metric(
+            "claude",
+            Some("a1"),
+            long_reading,
+            long_reading,
+            long_reading,
+            "10% remaining",
+        ),
+    ];
     let active = std::cell::Cell::new(ticket);
     let send = |app: &mut jackin_console::app::App, d: &UsageBoard| {
         app.deliver(&Msg::UsageConnection {
@@ -561,15 +504,7 @@ mod management;
 
 #[test]
 fn unified_accounts_usage_routing_and_zero_bounce_hints() {
-    let scenario = Scenario::FirstUse;
-    let mut world = world_for(scenario);
-    let backend = Arc::new(Boundary {
-        pending: Mutex::default(),
-        opened: AtomicUsize::new(0),
-        sim: SimBackend::shared(),
-    });
-    world.backend = backend;
-    let mut app = app_with(scenario, world);
+    let (mut app, _backend) = setup_boundary(Scenario::FirstUse);
 
     press(&mut app, "c");
     let shown_c = screen(&mut app);
@@ -668,18 +603,7 @@ fn all_clear_card_renders_when_priority_has_no_rows() {
     data.providers = vec![BoardProvider {
         id: "claude".into(),
         name: "Claude".into(),
-        accounts: vec![UsageEntry {
-            id: "a1".into(),
-            provider: "claude".into(),
-            label: "work".into(),
-            summary: Box::default(),
-            details: vec![],
-            resets: vec![],
-            hub: None,
-            region: None,
-            device_login: false,
-            linked_profiles: vec![],
-        }],
+        accounts: vec![usage_entry("a1", "claude", "work")],
         unavailable_reason: None,
     }];
     data.local_profiles = vec![LocalProfileRow {
@@ -709,46 +633,24 @@ fn all_clear_card_renders_when_priority_has_no_rows() {
 
 #[test]
 fn all_accounts_renders_linked_profiles_for_single_and_multi_reading_accounts() {
-    use jackin_console::usage_connections::{BoardMetric, BoardProvider};
+    use jackin_console::usage_connections::BoardProvider;
     let (mut app, backend) = accounts_with_usage();
     press(&mut app, "a");
     let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
     let mut data = empty_board(false);
+    let mut acct = usage_entry("a1", "claude", "work");
+    acct.linked_profiles = vec!["~/.claude2 (claude2)".into()];
     data.providers = vec![BoardProvider {
         id: "claude".into(),
         name: "Claude".into(),
-        accounts: vec![UsageEntry {
-            id: "a1".into(),
-            provider: "claude".into(),
-            label: "work".into(),
-            summary: Box::default(),
-            details: vec![],
-            resets: vec![],
-            hub: None,
-            region: None,
-            device_login: false,
-            linked_profiles: vec!["~/.claude2 (claude2)".into()],
-        }],
+        accounts: vec![acct],
         unavailable_reason: None,
     }];
-    let mk_metric = |metric: &str, label: &str| BoardMetric {
-        member_preferences: Vec::new(),
-        account: Some("a1".into()),
-        members: vec![],
-        provider: "claude".into(),
-        metric: metric.into(),
-        title: "work".into(),
-        label: label.into(),
-        bounded: true,
-        value: "80% left".into(),
-        exact_value: String::new(),
-        group: "Claude".into(),
-        bar: Some((20, None)),
-        severity: termrock::theme::Tone::Normal,
-        reset: None,
-        inspector: vec![],
-        details: vec![],
-        pinned: false,
+    let mk_metric = |metric: &str, label: &str| {
+        let mut m = board_metric("claude", Some("a1"), metric, "work", label, "80% left");
+        m.group = "Claude".into();
+        m.bar = Some((20, None));
+        m
     };
     data.rows = vec![mk_metric("session", "Session")];
     app.deliver(&Msg::UsageConnection {
@@ -854,15 +756,7 @@ fn local_profiles_focus_reconciles_on_board_delivery_and_go_usage_resets_lens() 
 
 #[test]
 fn execution_enter_when_empty_opens_add_form_and_m_does_not_bounce() {
-    let scenario = Scenario::FirstUse;
-    let mut world = world_for(scenario);
-    let backend = Arc::new(Boundary {
-        pending: Mutex::default(),
-        opened: AtomicUsize::new(0),
-        sim: SimBackend::shared(),
-    });
-    world.backend = backend.clone();
-    let mut app = app_with(scenario, world);
+    let (mut app, backend) = setup_boundary(Scenario::FirstUse);
     app.go(Go::Accounts { select: None });
     backend.pending.lock().unwrap().clear();
     press(&mut app, "4");
@@ -874,14 +768,7 @@ fn execution_enter_when_empty_opens_add_form_and_m_does_not_bounce() {
         "Shift+N must not open legacy Usage accounts modal"
     );
     // Deliver an initial board so Board::view transitions from Loading to Rows.
-    let mut world2 = world_for(Scenario::FirstUse);
-    let backend2 = Arc::new(Boundary {
-        pending: Mutex::default(),
-        opened: AtomicUsize::new(0),
-        sim: SimBackend::shared(),
-    });
-    world2.backend = backend2.clone();
-    let mut app2 = app_with(Scenario::FirstUse, world2);
+    let (mut app2, backend2) = setup_boundary(Scenario::FirstUse);
     app2.go(Go::Accounts { select: None });
     let (init_ticket, _) = backend2.pending.lock().unwrap().pop().unwrap();
     app2.deliver(&Msg::UsageConnection {
@@ -965,21 +852,13 @@ fn local_profiles_lens_renders_and_jumps_to_linked_account() {
     let (mut app, backend) = accounts_with_usage();
     let (ticket, _) = backend.pending.lock().unwrap().pop().unwrap();
     let mut data = empty_board(true);
+    let mut acct = usage_entry("acct-claude-work", "claude", "work@example.com");
+    acct.summary = Box::new(["5h: 82% left".into()]);
+    acct.linked_profiles = vec!["~/.claude2 (claude2)".into()];
     data.providers = vec![BoardProvider {
         id: "claude".into(),
         name: "Claude".into(),
-        accounts: vec![UsageEntry {
-            id: "acct-claude-work".into(),
-            provider: "claude".into(),
-            label: "work@example.com".into(),
-            summary: Box::new(["5h: 82% left".into()]),
-            details: vec![],
-            resets: vec![],
-            hub: None,
-            region: None,
-            device_login: false,
-            linked_profiles: vec!["~/.claude2 (claude2)".into()],
-        }],
+        accounts: vec![acct],
         unavailable_reason: None,
     }];
     data.local_profiles = vec![LocalProfileRow {
@@ -1028,6 +907,125 @@ fn local_profiles_lens_renders_and_jumps_to_linked_account() {
         shown_all.contains("Local profiles: ~/.claude2 (claude2)"),
         "{shown_all}"
     );
+}
+
+#[test]
+fn closing_connect_during_initial_loading_reloads_board() {
+    use jackin_console::usage_connections::BoardEdit;
+    let (mut app, backend) = setup_boundary(Scenario::AccountsMixed);
+    app.go(Go::Usage { select: None });
+    let loading = screen(&mut app);
+    assert!(loading.contains("Loading usage…"), "{loading}");
+
+    let (init_ticket, init_action) = backend
+        .pending
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("initial board request");
+    assert!(matches!(
+        init_action,
+        UsageAction::Board {
+            priority: true,
+            edit: BoardEdit::DefaultTab
+        }
+    ));
+
+    // Open Connect while the board is still in View::Loading.
+    press(&mut app, "n");
+    connection_form_is_open(&mut app);
+
+    // Initial board response arrives while Connect is open and is discarded.
+    let mut data = empty_board(true);
+    let mut row = board_metric(
+        "zai",
+        Some("owned"),
+        "session",
+        "Work quota",
+        "Session",
+        "42% left",
+    );
+    row.group = "Z.AI".into();
+    data.rows = vec![row];
+    app.deliver(&Msg::UsageConnection {
+        ticket: init_ticket,
+        update: UsageUpdate::Board(Box::new(data.clone())),
+    });
+
+    // Closing Connect during View::Loading must restart the initial board load.
+    press(&mut app, "esc");
+    let mut reload_ticket = None;
+    for (ticket, action) in backend.pending.lock().unwrap().drain(..) {
+        if matches!(
+            action,
+            UsageAction::Board {
+                priority: true,
+                edit: BoardEdit::DefaultTab
+            }
+        ) {
+            reload_ticket = Some(ticket);
+        }
+    }
+    let reload_ticket =
+        reload_ticket.expect("closing Connect during View::Loading must reload board");
+    assert_ne!(reload_ticket, init_ticket);
+
+    // Delivering the restarted board load leaves Loading usage… and renders rows.
+    app.deliver(&Msg::UsageConnection {
+        ticket: reload_ticket,
+        update: UsageUpdate::Board(Box::new(data.clone())),
+    });
+    let shown = screen(&mut app);
+    assert!(!shown.contains("Loading usage…"), "{shown}");
+    assert!(shown.contains("42% left"), "{shown}");
+
+    // Switching to All Accounts (BoardEdit::Read, View::Loading) and closing Connect
+    // after a discarded response must reload with priority: false and BoardEdit::Read.
+    press(&mut app, "a");
+    let (all_ticket, all_action) = backend
+        .pending
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("all accounts request");
+    assert!(matches!(
+        all_action,
+        UsageAction::Board {
+            priority: false,
+            edit: BoardEdit::Read
+        }
+    ));
+    press(&mut app, "n");
+    connection_form_is_open(&mut app);
+    data.priority = false;
+    app.deliver(&Msg::UsageConnection {
+        ticket: all_ticket,
+        update: UsageUpdate::Board(Box::new(data.clone())),
+    });
+    press(&mut app, "esc");
+    let reload_all_ticket = backend
+        .pending
+        .lock()
+        .unwrap()
+        .drain(..)
+        .find_map(|(ticket, action)| {
+            matches!(
+                action,
+                UsageAction::Board {
+                    priority: false,
+                    edit: BoardEdit::Read
+                }
+            )
+            .then_some(ticket)
+        })
+        .expect("closing Connect during All Accounts View::Loading must reload BoardEdit::Read");
+    app.deliver(&Msg::UsageConnection {
+        ticket: reload_all_ticket,
+        update: UsageUpdate::Board(Box::new(data)),
+    });
+    let shown_all = screen(&mut app);
+    assert!(!shown_all.contains("Loading usage…"), "{shown_all}");
+    assert!(shown_all.contains("42% left"), "{shown_all}");
 }
 
 #[test]

@@ -5,8 +5,10 @@ use std::{
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 use termrock::core::{
-    event::Outcome,
+    event::{Key, Outcome},
     id::WidgetId,
+    keymap::NavKeys,
+    list::{Cursor, KeyStep},
     pointer::{MouseTarget, PointerEvent},
 };
 use termrock::theme::Tone;
@@ -266,32 +268,32 @@ impl Dashboard {
         let mut labels = HashMap::new();
         let mut provider_labels = HashMap::new();
         for entry in &entries {
-            *labels.entry(entry.label.clone()).or_insert(0) += 1;
+            *labels.entry(entry.label.as_str()).or_insert(0) += 1;
             *provider_labels
-                .entry((entry.provider.clone(), entry.label.clone()))
+                .entry((entry.provider.as_str(), entry.label.as_str()))
                 .or_insert(0) += 1;
         }
         self.list_labels = entries
             .iter()
             .map(|entry| {
                 let reading = entry.ranked.first().map(|&index| &data.rows[index]);
-                let duplicate = labels.get(&entry.label).is_some_and(|&count| count > 1);
+                let duplicate = labels
+                    .get(entry.label.as_str())
+                    .is_some_and(|&count| count > 1);
                 let has_provider =
                     !entry.provider.is_empty() && entry.label.contains(&entry.provider);
-                let mut label = if duplicate && !has_provider {
+                let base = if duplicate && !has_provider {
                     format!("{} · {}", entry.provider, entry.label)
                 } else {
                     entry.label.clone()
                 };
-                if let Some(account) = &entry.account
-                    && provider_labels
-                        .get(&(entry.provider.clone(), entry.label.clone()))
-                        .is_some_and(|&count| count > 1)
-                {
-                    let tail: Vec<_> = account.id.chars().rev().take(8).collect();
-                    let discriminator: String = tail.into_iter().rev().collect();
-                    label = format!("{label} ({discriminator})");
-                }
+                let mut label = account_display_label(
+                    &base,
+                    &entry.provider,
+                    &entry.label,
+                    entry.account.as_ref(),
+                    &provider_labels,
+                );
                 if !data.priority && entry.account.is_some() {
                     if let Some(reading) = reading {
                         label = format!("{label} · {}", reading.label);
@@ -302,17 +304,20 @@ impl Dashboard {
                 label
             })
             .collect();
-        for entry in &mut entries {
-            entry.account_text = entry.label.clone();
-            if let Some(account) = &entry.account
-                && provider_labels
-                    .get(&(entry.provider.clone(), entry.label.clone()))
-                    .is_some_and(|&count| count > 1)
-            {
-                let tail: Vec<_> = account.id.chars().rev().take(8).collect();
-                let discriminator: String = tail.into_iter().rev().collect();
-                entry.account_text = format!("{} ({discriminator})", entry.label);
-            }
+        let account_texts: Vec<String> = entries
+            .iter()
+            .map(|entry| {
+                account_display_label(
+                    &entry.label,
+                    &entry.provider,
+                    &entry.label,
+                    entry.account.as_ref(),
+                    &provider_labels,
+                )
+            })
+            .collect();
+        for (entry, account_text) in entries.iter_mut().zip(account_texts) {
+            entry.account_text = account_text;
             let reading = entry.ranked.first().map(|&index| &data.rows[index]);
             entry.reading_text = reading.map(|row| row.label.clone()).unwrap_or_default();
             let (value, tone) = reading.map_or(("No visible readings", Tone::Muted), |row| {
@@ -344,14 +349,8 @@ impl Dashboard {
         self.list.pointer(ev).outcome()
     }
 
-    pub(super) fn button_pointer(
-        &mut self,
-        ev: &termrock::core::pointer::PointerEvent,
-    ) -> Option<&'static str> {
-        self.buttons
-            .iter_mut()
-            .find(|(_, button)| button.id == ev.id)
-            .and_then(|(action, button)| button.pointer(ev).has_actions().then_some(*action))
+    pub(super) fn button_pointer(&mut self, ev: &PointerEvent) -> Option<&'static str> {
+        button_pointer(&mut self.buttons, ev)
     }
 
     pub(super) fn select_account(&mut self, account_id: &str) -> bool {
@@ -446,39 +445,9 @@ impl Dashboard {
         } else if matches!(status, Status::Error(_)) {
             buttons.push(("save", Button::primary(ID.sub("save"), "Retry")));
         }
-        let (keys, mut buttons): (Vec<_>, Vec<_>) = buttons.into_iter().unzip();
-        if matches!(status, Status::Loading | Status::Updating) {
-            for button in buttons.iter_mut().skip(2) {
-                button.disabled = true;
-            }
-        }
-        let toolbar = ButtonRow::new().overflow(RowOverflow::Wrap);
-        let toolbar_h = toolbar.rows(inner.width, &buttons, theme).min(inner.height);
-        let toolbar_area = Rect::new(inner.x, inner.y, inner.width, toolbar_h);
-        toolbar.render(ID, toolbar_area, &mut buttons, buf, ctx, theme.canvas);
-        self.buttons = keys.into_iter().zip(buttons).collect();
-
-        let mut body = Rect::new(
-            inner.x,
-            toolbar_area.bottom(),
-            inner.width,
-            inner.height - toolbar_h,
-        );
-        if let Some((message, tone)) = status.line() {
-            line(
-                body,
-                0,
-                buf,
-                message,
-                Style::new().fg(theme.tone(tone)).bg(theme.canvas),
-            );
-            body = Rect::new(
-                body.x,
-                body.y.saturating_add(1),
-                body.width,
-                body.height.saturating_sub(1),
-            );
-        }
+        let (body, rendered_buttons) =
+            render_toolbar_and_status(buttons, 2, inner, buf, ctx, status);
+        self.buttons = rendered_buttons;
         let Some(data) = data else { return };
         if self.entries.is_empty() {
             if priority && !data.empty {
@@ -517,24 +486,7 @@ impl Dashboard {
             self.list.render(body, buf, ctx, theme.canvas);
             return;
         }
-        let (list, preview) = if inner.width >= 96 {
-            let list_w = body.width * 54 / 100;
-            (
-                Rect::new(body.x, body.y, list_w, body.height),
-                Rect::new(
-                    body.x + list_w + 2,
-                    body.y,
-                    body.width - list_w - 2,
-                    body.height,
-                ),
-            )
-        } else {
-            let preview_h = 5.min(body.height / 2);
-            (
-                Rect::new(body.x, body.y, body.width, body.height - preview_h),
-                Rect::new(body.x, body.bottom() - preview_h, body.width, preview_h),
-            )
-        };
+        let (list, preview) = split_list_preview(inner.width, body, 54, 5);
         if list.width != self.col_width {
             self.col_width = list.width;
             self.sync_value_widths();
@@ -649,16 +601,7 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
                 line(inner, y, buf, item, theme.secondary().bg(theme.surface));
                 y += 1;
             }
-            if !account.linked_profiles.is_empty() && y < inner.height {
-                let text = format!("Local profiles: {}", account.linked_profiles.join(", "));
-                for part in text::wrap(&text, inner.width as usize) {
-                    if y >= inner.height {
-                        break;
-                    }
-                    line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
-                    y += 1;
-                }
-            }
+            push_linked_profiles(inner, &mut y, buf, theme, Some(account));
         }
         return;
     }
@@ -726,13 +669,13 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
             && !reset_text.trim().is_empty()
             && y < inner.height
         {
-            for part in text::wrap(reset_text, inner.width as usize) {
-                if y >= inner.height {
-                    break;
-                }
-                line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
-                y += 1;
-            }
+            push_wrapped(
+                inner,
+                &mut y,
+                buf,
+                reset_text,
+                theme.secondary().bg(theme.surface),
+            );
             seen.push(reset_text.trim());
         }
         for detail in row.inspector.iter().chain(row.details.iter()) {
@@ -745,28 +688,10 @@ fn render_preview(entry: &Entry, data: &UsageBoard, area: Rect, buf: &mut Buffer
                 continue;
             }
             seen.push(trimmed);
-            for part in text::wrap(detail, inner.width as usize) {
-                if y >= inner.height {
-                    break;
-                }
-                line(inner, y, buf, &part, theme.muted().bg(theme.surface));
-                y += 1;
-            }
+            push_wrapped(inner, &mut y, buf, detail, theme.muted().bg(theme.surface));
         }
     }
-    if let Some(account) = &entry.account
-        && !account.linked_profiles.is_empty()
-        && y < inner.height
-    {
-        let text = format!("Local profiles: {}", account.linked_profiles.join(", "));
-        for part in text::wrap(&text, inner.width as usize) {
-            if y >= inner.height {
-                break;
-            }
-            line(inner, y, buf, &part, theme.secondary().bg(theme.surface));
-            y += 1;
-        }
-    }
+    push_linked_profiles(inner, &mut y, buf, theme, entry.account.as_ref());
 }
 
 pub(super) struct LocalProfilesDashboard {
@@ -835,38 +760,23 @@ impl LocalProfilesDashboard {
         data.local_profiles.get(self.table.cursor)
     }
 
-    pub(super) fn on_key(&mut self, key: &termrock::core::event::Key) -> Outcome {
-        use ratatui::crossterm::event::KeyCode;
+    pub(super) fn on_key(&mut self, key: &Key) -> Outcome {
         if !key.plain() || self.ids.is_empty() {
             return Outcome::Ignored;
         }
-        let max = self.ids.len().saturating_sub(1);
-        let page = self.table.page_len.max(1);
-        let next = match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.table.cursor.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => (self.table.cursor + 1).min(max),
-            KeyCode::PageUp => self.table.cursor.saturating_sub(page),
-            KeyCode::PageDown => (self.table.cursor + page).min(max),
-            KeyCode::Home => 0,
-            KeyCode::End => max,
-            _ => return Outcome::Ignored,
+        let Some(KeyStep::Nav(nav)) = KeyStep::of(key, &NavKeys::VIM, false) else {
+            return Outcome::Ignored;
         };
-        if next != self.table.cursor {
+        let mut cursor = Cursor::new(self.table.cursor);
+        let moved = cursor.apply(nav, self.ids.as_slice(), self.table.page_len);
+        if let Some(next) = moved.index() {
             self.table.cursor = next;
-            Outcome::Changed
-        } else {
-            Outcome::Consumed
         }
+        moved.outcome()
     }
 
-    pub(super) fn button_pointer(
-        &mut self,
-        ev: &termrock::core::pointer::PointerEvent,
-    ) -> Option<&'static str> {
-        self.buttons
-            .iter_mut()
-            .find(|(_, button)| button.id == ev.id)
-            .and_then(|(action, button)| button.pointer(ev).has_actions().then_some(*action))
+    pub(super) fn button_pointer(&mut self, ev: &PointerEvent) -> Option<&'static str> {
+        button_pointer(&mut self.buttons, ev)
     }
 
     pub(super) fn render(
@@ -897,39 +807,9 @@ impl LocalProfilesDashboard {
                 Button::primary(ID.sub("local_open"), "Open account"),
             ));
         }
-        let (keys, mut buttons): (Vec<_>, Vec<_>) = buttons.into_iter().unzip();
-        if matches!(status, Status::Loading | Status::Updating) {
-            for button in buttons.iter_mut() {
-                button.disabled = true;
-            }
-        }
-        let toolbar = ButtonRow::new().overflow(RowOverflow::Wrap);
-        let toolbar_h = toolbar.rows(inner.width, &buttons, theme).min(inner.height);
-        let toolbar_area = Rect::new(inner.x, inner.y, inner.width, toolbar_h);
-        toolbar.render(ID, toolbar_area, &mut buttons, buf, ctx, theme.canvas);
-        self.buttons = keys.into_iter().zip(buttons).collect();
-
-        let mut body = Rect::new(
-            inner.x,
-            toolbar_area.bottom(),
-            inner.width,
-            inner.height.saturating_sub(toolbar_h),
-        );
-        if let Some((message, tone)) = status.line() {
-            line(
-                body,
-                0,
-                buf,
-                message,
-                Style::new().fg(theme.tone(tone)).bg(theme.canvas),
-            );
-            body = Rect::new(
-                body.x,
-                body.y.saturating_add(1),
-                body.width,
-                body.height.saturating_sub(1),
-            );
-        }
+        let (body, rendered_buttons) =
+            render_toolbar_and_status(buttons, 0, inner, buf, ctx, status);
+        self.buttons = rendered_buttons;
         let Some(data) = data else { return };
         if data.local_profiles.is_empty() {
             line(
@@ -952,28 +832,150 @@ impl LocalProfilesDashboard {
             self.table.render(body, buf, ctx, theme.canvas);
             return;
         }
-        let (left, right) = if inner.width >= 96 {
-            let list_w = body.width * 52 / 100;
-            (
-                Rect::new(body.x, body.y, list_w, body.height),
-                Rect::new(
-                    body.x + list_w + 2,
-                    body.y,
-                    body.width.saturating_sub(list_w + 2),
-                    body.height,
-                ),
-            )
-        } else {
-            let preview_h = 6.min(body.height / 2);
-            (
-                Rect::new(body.x, body.y, body.width, body.height - preview_h),
-                Rect::new(body.x, body.bottom() - preview_h, body.width, preview_h),
-            )
-        };
+        let (left, right) = split_list_preview(inner.width, body, 52, 6);
         self.table.render(left, buf, ctx, theme.canvas);
         if let Some(profile) = self.selected(data) {
             render_local_profile_preview(profile, data, right, buf, theme);
         }
+    }
+}
+
+pub(super) fn button_pointer(
+    buttons: &mut [(&'static str, Button)],
+    ev: &PointerEvent,
+) -> Option<&'static str> {
+    buttons
+        .iter_mut()
+        .find(|(_, button)| button.id == ev.id)
+        .and_then(|(action, button)| button.pointer(ev).has_actions().then_some(*action))
+}
+
+pub(super) fn button_key(
+    buttons: &mut [(&'static str, Button)],
+    key: &Key,
+    focus: Option<WidgetId>,
+) -> Option<(Outcome, Option<&'static str>)> {
+    let focus = focus?;
+    let (action, button) = buttons.iter_mut().find(|(_, button)| button.id == focus)?;
+    let (outcome, activate) = button.on_key(key);
+    Some((outcome, activate.then_some(*action)))
+}
+
+fn account_display_label(
+    base: &str,
+    provider: &str,
+    raw_label: &str,
+    account: Option<&UsageEntry>,
+    provider_labels: &HashMap<(&str, &str), usize>,
+) -> String {
+    if let Some(account) = account
+        && provider_labels
+            .get(&(provider, raw_label))
+            .is_some_and(|&count| count > 1)
+    {
+        let tail: Vec<_> = account.id.chars().rev().take(8).collect();
+        let discriminator: String = tail.into_iter().rev().collect();
+        format!("{base} ({discriminator})")
+    } else {
+        base.to_string()
+    }
+}
+
+fn render_toolbar_and_status(
+    buttons_spec: Vec<(&'static str, Button)>,
+    disable_from: usize,
+    inner: Rect,
+    buf: &mut Buffer,
+    ctx: &mut RenderCtx,
+    status: Status<'_>,
+) -> (Rect, Vec<(&'static str, Button)>) {
+    let theme = ctx.theme;
+    let (keys, mut buttons): (Vec<_>, Vec<_>) = buttons_spec.into_iter().unzip();
+    if matches!(status, Status::Loading | Status::Updating) {
+        for button in buttons.iter_mut().skip(disable_from) {
+            button.disabled = true;
+        }
+    }
+    let toolbar = ButtonRow::new().overflow(RowOverflow::Wrap);
+    let toolbar_h = toolbar.rows(inner.width, &buttons, theme).min(inner.height);
+    let toolbar_area = Rect::new(inner.x, inner.y, inner.width, toolbar_h);
+    toolbar.render(ID, toolbar_area, &mut buttons, buf, ctx, theme.canvas);
+    let mut body = Rect::new(
+        inner.x,
+        toolbar_area.bottom(),
+        inner.width,
+        inner.height.saturating_sub(toolbar_h),
+    );
+    if let Some((message, tone)) = status.line() {
+        line(
+            body,
+            0,
+            buf,
+            message,
+            Style::new().fg(theme.tone(tone)).bg(theme.canvas),
+        );
+        body = Rect::new(
+            body.x,
+            body.y.saturating_add(1),
+            body.width,
+            body.height.saturating_sub(1),
+        );
+    }
+    (body, keys.into_iter().zip(buttons).collect())
+}
+
+fn split_list_preview(
+    inner_width: u16,
+    body: Rect,
+    wide_pct: u16,
+    narrow_preview_h: u16,
+) -> (Rect, Rect) {
+    if inner_width >= 96 {
+        let list_w = body.width * wide_pct / 100;
+        (
+            Rect::new(body.x, body.y, list_w, body.height),
+            Rect::new(
+                body.x + list_w + 2,
+                body.y,
+                body.width.saturating_sub(list_w + 2),
+                body.height,
+            ),
+        )
+    } else {
+        let preview_h = narrow_preview_h.min(body.height / 2);
+        (
+            Rect::new(body.x, body.y, body.width, body.height - preview_h),
+            Rect::new(body.x, body.bottom() - preview_h, body.width, preview_h),
+        )
+    }
+}
+
+fn push_wrapped(inner: Rect, y: &mut u16, buf: &mut Buffer, text: &str, style: Style) {
+    if text.trim().is_empty() {
+        return;
+    }
+    for part in text::wrap(text, inner.width as usize) {
+        if *y >= inner.height {
+            break;
+        }
+        line(inner, *y, buf, &part, style);
+        *y += 1;
+    }
+}
+
+fn push_linked_profiles(
+    inner: Rect,
+    y: &mut u16,
+    buf: &mut Buffer,
+    theme: &termrock::theme::Theme,
+    account: Option<&UsageEntry>,
+) {
+    if let Some(account) = account
+        && !account.linked_profiles.is_empty()
+        && *y < inner.height
+    {
+        let text = format!("Local profiles: {}", account.linked_profiles.join(", "));
+        push_wrapped(inner, y, buf, &text, theme.secondary().bg(theme.surface));
     }
 }
 
@@ -993,36 +995,36 @@ fn render_local_profile_preview(
         .meta(&meta)
         .render(area, buf, theme);
     let mut y = 0u16;
-    let mut push = |text: &str, style: Style| {
-        if text.trim().is_empty() {
-            return;
-        }
-        for part in text::wrap(text, inner.width as usize) {
-            if y >= inner.height {
-                break;
-            }
-            line(inner, y, buf, &part, style);
-            y += 1;
-        }
-    };
-    push(
+    push_wrapped(
+        inner,
+        &mut y,
+        buf,
         &format!("Path: {}", profile.path),
         theme.primary().bg(theme.surface),
     );
     if !profile.aliases.is_empty() {
-        push(
+        push_wrapped(
+            inner,
+            &mut y,
+            buf,
             &format!("Aliases: {}", profile.aliases.join(", ")),
             theme.secondary().bg(theme.surface),
         );
     }
     if !profile.routing.is_empty() {
-        push(
+        push_wrapped(
+            inner,
+            &mut y,
+            buf,
             &format!("Routing: {}", profile.routing),
             theme.secondary().bg(theme.surface),
         );
     }
     if let Some(linked) = &profile.linked_label {
-        push(
+        push_wrapped(
+            inner,
+            &mut y,
+            buf,
             &format!("Linked: {linked}"),
             theme.primary().bg(theme.surface),
         );
@@ -1035,17 +1037,26 @@ fn render_local_profile_preview(
             .find(|a| &a.id == account_id)
     {
         for summary_line in account.summary.iter().take(2) {
-            push(summary_line, theme.muted().bg(theme.surface));
+            push_wrapped(
+                inner,
+                &mut y,
+                buf,
+                summary_line,
+                theme.muted().bg(theme.surface),
+            );
         }
     }
     if !profile.value.is_empty() {
-        push(
+        push_wrapped(
+            inner,
+            &mut y,
+            buf,
             &profile.value,
             Style::new().fg(theme.tone(profile.tone)).bg(theme.surface),
         );
     }
     for detail in &profile.details {
-        push(detail, theme.muted().bg(theme.surface));
+        push_wrapped(inner, &mut y, buf, detail, theme.muted().bg(theme.surface));
     }
 }
 
@@ -1311,6 +1322,46 @@ mod tests {
         assert!(
             dashboard.table.scroll.offset > 0,
             "wheel must scroll the visible table"
+        );
+    }
+
+    #[test]
+    fn local_profiles_on_key_delegates_to_core_cursor_navigation() {
+        use crate::usage_connections::LocalProfileRow;
+        let mut data = board_data(0);
+        data.local_profiles = (0..6)
+            .map(|i| LocalProfileRow {
+                id: format!("p{i}"),
+                tool: "Claude Code".into(),
+                name: format!("p{i}"),
+                path: format!("~/.claude{i}"),
+                ..Default::default()
+            })
+            .collect();
+        let mut local = LocalProfilesDashboard::default();
+        local.replace(&data);
+        local.table.page_len = 2;
+
+        let plain = |code| Key {
+            code,
+            mods: KeyModifiers::NONE,
+        };
+        assert_eq!(local.on_key(&plain(KeyCode::Char('j'))), Outcome::Changed);
+        assert_eq!(local.table.cursor, 1);
+        assert_eq!(local.on_key(&plain(KeyCode::PageDown)), Outcome::Changed);
+        assert_eq!(local.table.cursor, 3);
+        assert_eq!(local.on_key(&plain(KeyCode::End)), Outcome::Changed);
+        assert_eq!(local.table.cursor, 5);
+        assert_eq!(local.on_key(&plain(KeyCode::Down)), Outcome::Consumed);
+        assert_eq!(local.on_key(&plain(KeyCode::Home)), Outcome::Changed);
+        assert_eq!(local.table.cursor, 0);
+        assert_eq!(local.on_key(&plain(KeyCode::Char('l'))), Outcome::Ignored);
+        assert_eq!(
+            local.on_key(&Key {
+                code: KeyCode::Down,
+                mods: KeyModifiers::CONTROL,
+            }),
+            Outcome::Ignored
         );
     }
 }
