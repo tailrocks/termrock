@@ -94,11 +94,18 @@ impl GroupedTable {
             .unwrap_or(0)
             .max(text::width(value_heading))
             .max(1);
-        let value_w = value_nat.min(total.saturating_sub(10).max(1)).max(1);
+        // Reserve at least one cell per wrapping column plus the gaps so
+        // the value column can never push the wrapping columns past
+        // `total`; in a very narrow area every column shrinks below the
+        // former four-cell floor instead of overflowing the render area.
+        let gaps_total = 2 * wrap_cols;
+        let value_w = value_nat
+            .min(total.saturating_sub(wrap_cols + gaps_total).max(1))
+            .max(1);
         if wrap_cols == 0 {
-            return (Vec::new(), value_w);
+            return (Vec::new(), value_w.min(total.max(1)));
         }
-        let left_w = total.saturating_sub(value_w + 2).max(8);
+        let left_w = total.saturating_sub(value_w + 2);
         let nats: Vec<usize> = (0..wrap_cols)
             .map(|col| {
                 let heading_w = text::width(&self.headings[col]);
@@ -115,23 +122,34 @@ impl GroupedTable {
         let widths = if nats.iter().sum::<usize>() + gaps <= left_w {
             nats
         } else {
-            let avail = left_w.saturating_sub(gaps).max(wrap_cols * 4);
+            // Columns may shrink to a single cell (never below it while
+            // any width remains) so widths + gaps always fit `left_w`.
+            let avail = left_w.saturating_sub(gaps);
             let sum: usize = nats.iter().sum();
-            let mut out: Vec<usize> = nats
-                .iter()
-                .map(|n| (avail * n / sum.max(1)).clamp(4.min(avail), avail))
-                .collect();
+            let mut out: Vec<usize> = if avail == 0 {
+                vec![0; wrap_cols]
+            } else {
+                nats.iter()
+                    .map(|n| (avail * n / sum.max(1)).clamp(1, avail))
+                    .collect()
+            };
             // Keep the sum within avail by trimming the widest column.
             while out.iter().sum::<usize>() > avail {
                 let Some((i, _)) = out.iter().enumerate().max_by_key(|(_, w)| **w) else {
                     break;
                 };
-                if out[i] <= 4 {
+                if out[i] <= 1 {
+                    // All columns are at the one-cell floor and still do
+                    // not fit (more columns than cells): drop trailing
+                    // columns to zero rather than overflowing.
+                    if let Some(last) = out.iter_mut().rev().find(|w| **w > 0) {
+                        *last = 0;
+                        continue;
+                    }
                     break;
                 }
                 out[i] -= 1;
             }
-            let _ = &mut out;
             out
         };
         (widths, value_w)
@@ -157,7 +175,14 @@ impl GroupedTable {
         let value_x = x;
         let head_style = theme.secondary().bg(bg);
         for (col, w) in widths.iter().enumerate() {
-            let clipped = text::truncate(&self.headings[col], *w);
+            // Clip to the render area as well as the column width: in a
+            // shared buffer, `set_string` would otherwise paint into the
+            // neighbouring widget when a column starts near the edge.
+            let remaining = area.right().saturating_sub(xs[col]) as usize;
+            if remaining == 0 {
+                continue;
+            }
+            let clipped = text::truncate(&self.headings[col], (*w).min(remaining));
             buf.set_string(xs[col], area.y, &clipped, head_style);
         }
         let value_heading = self.headings.last().cloned().unwrap_or_default();
@@ -301,7 +326,10 @@ impl GroupedTable {
                         }
                         buf.set_style(Rect::new(area.x, ly, area.width, 1), style);
                     }
-                    if state.focused && skip == 0 {
+                    // The gutter marks the first *visible* line, so a
+                    // partially scrolled-off selected row (skip > 0)
+                    // still shows the single focus indicator.
+                    if state.focused && y < body.bottom() {
                         buf.set_string(
                             area.x + 1,
                             y,
@@ -315,7 +343,12 @@ impl GroupedTable {
                             if ly >= body.bottom() {
                                 break;
                             }
-                            buf.set_string(xs[col], ly, line, style);
+                            let remaining = area.right().saturating_sub(xs[col]) as usize;
+                            if remaining == 0 {
+                                break;
+                            }
+                            let clipped = text::truncate(line, remaining);
+                            buf.set_string(xs[col], ly, &clipped, style);
                         }
                     }
                     if skip == 0 && y < body.bottom() {
@@ -361,6 +394,23 @@ mod tests {
         let mut ring = FocusRing::default();
         {
             let mut ctx = RenderCtx::new(&theme, Interaction::default(), &mut hits, &mut ring);
+            let bg = theme.canvas;
+            table.render(area, &mut buf, &mut ctx, bg);
+        }
+        (buf, hits, theme)
+    }
+
+    fn render_focused(table: &mut GroupedTable, area: Rect) -> (Buffer, HitRegistry, Theme) {
+        let theme = Theme::for_level(ColorLevel::TrueColor);
+        let mut buf = Buffer::empty(area);
+        let mut hits = HitRegistry::default();
+        let mut ring = FocusRing::default();
+        {
+            let interaction = Interaction {
+                focus: Some(table.id),
+                ..Default::default()
+            };
+            let mut ctx = RenderCtx::new(&theme, interaction, &mut hits, &mut ring);
             let bg = theme.canvas;
             table.render(area, &mut buf, &mut ctx, bg);
         }
@@ -553,6 +603,80 @@ mod tests {
         // Height 6: heading + 5 body lines = group header + 4 entries.
         let (_, _, _) = render(&mut t, Rect::new(0, 0, 40, 6));
         assert_eq!(t.page_len, 4);
+    }
+
+    #[test]
+    fn narrow_area_columns_fit_within_the_render_area() {
+        let mut t = table(vec![GroupedRow::new(
+            "P",
+            vec!["alpha beta".into(), "gamma delta".into()],
+            "9%",
+            Tone::Normal,
+        )]);
+        // Width 10 is the review example: the old four-cell floor gave
+        // widths [4, 4], starting the second column at x=9 and painting
+        // through x=12.
+        let (widths, value_w) = t.layout(7);
+        let gaps = 2 * widths.len().saturating_sub(1);
+        assert!(
+            widths.iter().sum::<usize>() + gaps + 2 + value_w <= 7,
+            "columns must fit total=7: widths={widths:?} value_w={value_w}"
+        );
+        // Render into a wider shared buffer and prove nothing is painted
+        // at or beyond the sub-area's right edge (x=10).
+        let theme = Theme::for_level(ColorLevel::TrueColor);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 4));
+        let mut hits = HitRegistry::default();
+        let mut ring = FocusRing::default();
+        {
+            let mut ctx = RenderCtx::new(&theme, Interaction::default(), &mut hits, &mut ring);
+            t.render(Rect::new(0, 0, 10, 4), &mut buf, &mut ctx, theme.canvas);
+        }
+        for y in 0..4 {
+            for x in 10..20 {
+                assert_eq!(
+                    buf[(x, y)].symbol(),
+                    " ",
+                    "paint outside render area at ({x},{y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gutter_stays_on_partially_visible_selected_row() {
+        let mut t = table(vec![GroupedRow::new(
+            "P",
+            vec![
+                "one two three four five six seven eight nine ten eleven twelve".into(),
+                "r".into(),
+            ],
+            "1",
+            Tone::Normal,
+        )]);
+        t.cursor = 0;
+        let area = Rect::new(0, 0, 24, 4);
+        let (buf, _, _) = render_focused(&mut t, area);
+        let gutters = |b: &Buffer| {
+            (0..area.height)
+                .filter(|y| b[(1, *y)].symbol() == "▎")
+                .count()
+        };
+        assert_eq!(gutters(&buf), 1, "focused row shows one gutter");
+        // Wheel-scroll past the entry's first line (entry starts at
+        // line 1, after the group header): skip > 0 but the row remains
+        // visible, so the gutter must move to its first visible line,
+        // not disappear.
+        t.scroll.offset = 2;
+        let offset = t.scroll.offset;
+        let (buf, _, _) = render_focused(&mut t, area);
+        assert_eq!(t.scroll.offset, offset, "manual scroll retained");
+        assert_eq!(
+            gutters(&buf),
+            1,
+            "partially visible selected row keeps exactly one gutter:\n{}",
+            (0..4).map(|y| text(&buf, y)).collect::<Vec<_>>().join("\n")
+        );
     }
 
     #[test]
