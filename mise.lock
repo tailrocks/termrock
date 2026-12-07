@@ -93,16 +93,16 @@ specifiers = ["tools-v0.1.125"]
 [tools."github:tailrocks/velnor-new".options]
 asset_pattern = "velnor-gen-*-unknown-linux-musl.tar.gz"
 
-[tools."github:tailrocks/velnor-new"."platforms.linux-x64"]
-checksum = "sha256:ab658953b335565316005efec15941ec6bad7762aa39e687e13be0ea41ec2e84"
-url = "https://github.com/tailrocks/velnor-new/releases/download/tools-v0.1.125/velnor-gen-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/tailrocks/velnor-new/releases/assets/847614242"
-provenance = "github-attestations"
-
 [tools."github:tailrocks/velnor-new"."platforms.linux-arm64"]
 checksum = "sha256:511909aadc7a9e6973ecf577382d965452487212fb39e5f8ca4d7d36ec0dbcbe"
 url = "https://github.com/tailrocks/velnor-new/releases/download/tools-v0.1.125/velnor-gen-aarch64-unknown-linux-musl.tar.gz"
 url_api = "https://api.github.com/repos/tailrocks/velnor-new/releases/assets/847614166"
+provenance = "github-attestations"
+
+[tools."github:tailrocks/velnor-new"."platforms.linux-x64"]
+checksum = "sha256:ab658953b335565316005efec15941ec6bad7762aa39e687e13be0ea41ec2e84"
+url = "https://github.com/tailrocks/velnor-new/releases/download/tools-v0.1.125/velnor-gen-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/tailrocks/velnor-new/releases/assets/847614242"
 provenance = "github-attestations"
 
 [[tools.hk]]
@@ -151,6 +151,12 @@ version = "2.0.1"
 backend = "packslip:github.com/jdx/mr-boxington"
 specifiers = ["2.0.1"]
 unsupported_platforms = ["macos-x64"]
+
+[tools.mr-boxington."platforms.linux-arm64"]
+checksum = "sha256:faec27e9d539c047f0d6ac3e659acb73d156b9be3b42171201b3c5d752887bd7"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.0.1/mbx-aarch64-unknown-linux-gnu.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
+repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-x64"]
 checksum = "sha256:60e618def0d8d9ebabf91dfadc344d165f23d23365e22488a3cf39a92bd62a7b"
