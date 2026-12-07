@@ -6,6 +6,7 @@
 
 pub mod content;
 pub mod detail_card;
+pub mod grouped_table;
 pub mod list;
 pub mod list_core;
 pub mod list_detail;

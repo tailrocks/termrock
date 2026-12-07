@@ -941,10 +941,10 @@ impl App {
         )
     }
 
-    fn build_host_menu(route: Route, world: &World) -> Menus<HostCmd> {
+    pub(crate) fn build_host_menu(route: Route, world: &World) -> Menus<HostCmd> {
         use HostCmd::{Press, Quit};
         let k = |c: char| Press(plain(KeyCode::Char(c)));
-        let file: Vec<(MenuItem, HostCmd)> = match route {
+        let mut file: Vec<(MenuItem, HostCmd)> = match route {
             Route::Manager => vec![
                 (MenuItem::new("New workspace…").shortcut("n"), k('n')),
                 (MenuItem::new("Edit workspace…").shortcut("e"), k('e')),
@@ -964,7 +964,6 @@ impl App {
                     MenuItem::new("Refresh").shortcut("F5").separator(),
                     Press(plain(KeyCode::F(5))),
                 ),
-                (MenuItem::new("Quit").shortcut("Ctrl+Q"), Quit),
             ],
             Route::Editor | Route::Settings => vec![
                 (
@@ -1030,6 +1029,15 @@ impl App {
                 Press(plain(KeyCode::Esc)),
             )],
         };
+        if let Some((last, _)) = file.last_mut() {
+            last.separator_after = true;
+        }
+        let quit_shortcut = if cfg!(target_os = "macos") {
+            "Cmd+Q"
+        } else {
+            "Ctrl+Q"
+        };
+        file.push((MenuItem::new("Quit jackin").shortcut(quit_shortcut), Quit));
         let mut go = vec![
             (
                 MenuItem::new("Workspace manager").shortcut("Esc"),
@@ -2751,7 +2759,7 @@ impl PointerHost for App {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostCmd {
+pub(crate) enum HostCmd {
     Manager,
 
     Accounts,

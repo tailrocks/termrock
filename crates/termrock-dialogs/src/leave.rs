@@ -59,6 +59,8 @@ pub struct QuitKeys {
 
     pub ctrl_q: bool,
 
+    pub cmd_q: bool,
+
     pub letter: Option<char>,
 
     pub esc_quits: bool,
@@ -74,12 +76,18 @@ impl QuitKeys {
     pub const DEFAULT: Self = Self {
         ctrl_c: true,
         ctrl_q: true,
+        cmd_q: true,
         letter: Some('q'),
         esc_quits: false,
     };
 
     pub const fn letter(mut self, letter: Option<char>) -> Self {
         self.letter = letter;
+        self
+    }
+
+    pub const fn cmd_q(mut self, on: bool) -> Self {
+        self.cmd_q = on;
         self
     }
 
@@ -97,6 +105,9 @@ impl QuitKeys {
             });
         }
         if self.ctrl_q && key.ctrl_char('q') {
+            return Some(LeaveKey::Quit);
+        }
+        if self.cmd_q && key.cmd() && matches!(key.code, KeyCode::Char('q' | 'Q')) {
             return Some(LeaveKey::Quit);
         }
         if let Some(c) = self.letter

@@ -4,11 +4,16 @@ use std::{
 };
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
-use termrock::core::{id::WidgetId, pointer::MouseTarget};
+use termrock::core::{
+    event::Outcome,
+    id::WidgetId,
+    pointer::{MouseTarget, PointerEvent},
+};
 use termrock::theme::Tone;
 use termrock::ui::{ctx::RenderCtx, text};
 use termrock::widgets::{
     button::{Button, ButtonRow, RowOverflow},
+    grouped_table::{GroupedRow, GroupedTable},
     list::{ListBox, ListItem, SelectMode},
     panel::Panel,
 };
@@ -22,6 +27,8 @@ pub(super) struct Entry {
     key: RowKey,
     pub(super) label: String,
     pub(super) provider: String,
+    account_text: String,
+    reading_text: String,
     pub(super) indices: Vec<usize>,
     pub(super) ranked: Vec<usize>,
     pub(super) account: Option<UsageEntry>,
@@ -50,6 +57,12 @@ pub(super) struct Dashboard {
     pub(super) entries: Vec<Entry>,
     pub(super) list: ListBox,
     pub(super) buttons: Vec<(&'static str, Button)>,
+    pub(super) table: GroupedTable,
+    /// Which ROWS widget the last render actually drew: the grouped table
+    /// or the compact/priority `ListBox`. Pointer and keyboard routing
+    /// must follow the rendered widget, not the tab alone, because the
+    /// compact fallback renders the list even in All Usage.
+    pub(super) table_rendered: bool,
 }
 
 impl Default for Dashboard {
@@ -60,6 +73,11 @@ impl Default for Dashboard {
                 .type_ahead(false)
                 .empty_text("No readings"),
             buttons: Vec::new(),
+            table: GroupedTable::new(
+                ROWS,
+                vec!["Account".into(), "Reading".into(), "Value".into()],
+            ),
+            table_rendered: false,
         }
     }
 }
@@ -121,6 +139,8 @@ impl Dashboard {
                 entries.push(Entry {
                     key: RowKey::Account(row.provider.clone(), id.clone()),
                     label: account.map_or_else(|| row.title.clone(), |a| a.label.clone()),
+                    account_text: String::new(),
+                    reading_text: String::new(),
                     provider: short_provider(&row.provider, provider).into(),
                     indices: vec![i],
                     ranked: Vec::new(),
@@ -130,6 +150,8 @@ impl Dashboard {
                 entries.push(Entry {
                     key: super::Board::metric_key(row),
                     label: row.title.clone(),
+                    account_text: String::new(),
+                    reading_text: String::new(),
                     provider: short_provider(
                         &row.provider,
                         provider_names
@@ -158,6 +180,8 @@ impl Dashboard {
                         entries.push(Entry {
                             key: RowKey::Account(provider.id.clone(), account.id.clone()),
                             label: account.label.clone(),
+                            account_text: String::new(),
+                            reading_text: String::new(),
                             provider: short_provider(&provider.id, &provider.name).into(),
                             indices: Vec::new(),
                             ranked: Vec::new(),
@@ -178,21 +202,34 @@ impl Dashboard {
                 Reverse((urgency(row.severity), row.bounded))
             });
         }
+        if !data.priority {
+            let mut rank: HashMap<String, usize> = HashMap::new();
+            for entry in &entries {
+                let next = rank.len();
+                rank.entry(entry.provider.clone()).or_insert(next);
+            }
+            entries.sort_by_key(|entry| rank[entry.provider.as_str()]);
+        }
+        let cursor = if !data.priority {
+            previous
+                .and_then(|key| entries.iter().position(|entry| &entry.key == key))
+                .unwrap_or_else(|| self.cursor().min(entries.len().saturating_sub(1)))
+        } else {
+            cursor
+        };
         let mut labels = HashMap::new();
         let mut provider_labels = HashMap::new();
         for entry in &entries {
-            *labels.entry(entry.label.as_str()).or_insert(0) += 1;
+            *labels.entry(entry.label.clone()).or_insert(0) += 1;
             *provider_labels
-                .entry((entry.provider.as_str(), entry.label.as_str()))
+                .entry((entry.provider.clone(), entry.label.clone()))
                 .or_insert(0) += 1;
         }
         self.list.items = entries
             .iter()
             .map(|entry| {
                 let reading = entry.ranked.first().map(|&index| &data.rows[index]);
-                let duplicate = labels
-                    .get(entry.label.as_str())
-                    .is_some_and(|&count| count > 1);
+                let duplicate = labels.get(&entry.label).is_some_and(|&count| count > 1);
                 let mut label = if duplicate {
                     format!("{} · {}", entry.provider, entry.label)
                 } else {
@@ -200,7 +237,7 @@ impl Dashboard {
                 };
                 if let Some(account) = &entry.account
                     && provider_labels
-                        .get(&(entry.provider.as_str(), entry.label.as_str()))
+                        .get(&(entry.provider.clone(), entry.label.clone()))
                         .is_some_and(|&count| count > 1)
                 {
                     let tail: Vec<_> = account.id.chars().rev().take(8).collect();
@@ -222,10 +259,63 @@ impl Dashboard {
                     .meta_tone(tone)
             })
             .collect();
+        for entry in &mut entries {
+            entry.account_text = entry.label.clone();
+            if let Some(account) = &entry.account
+                && provider_labels
+                    .get(&(entry.provider.clone(), entry.label.clone()))
+                    .is_some_and(|&count| count > 1)
+            {
+                let tail: Vec<_> = account.id.chars().rev().take(8).collect();
+                let discriminator: String = tail.into_iter().rev().collect();
+                entry.account_text = format!("{} ({discriminator})", entry.label);
+            }
+            entry.reading_text = entry
+                .ranked
+                .first()
+                .map(|&index| data.rows[index].label.clone())
+                .unwrap_or_default();
+        }
         self.entries = entries;
+        self.table.set_rows(
+            self.entries
+                .iter()
+                .map(|entry| {
+                    let (value, tone) = entry.ranked.first().map_or_else(
+                        || ("No visible readings".to_string(), Tone::Muted),
+                        |&index| {
+                            let row = &data.rows[index];
+                            (text::truncate(&row.value, 32), row.severity)
+                        },
+                    );
+                    GroupedRow::new(
+                        entry.provider.clone(),
+                        vec![entry.account_text.clone(), entry.reading_text.clone()],
+                        value,
+                        tone,
+                    )
+                })
+                .collect(),
+        );
         self.list.cursor = cursor;
         self.list.core.scroll.set_content(self.entries.len());
         self.list.core.scroll.ensure_visible(cursor);
+    }
+
+    /// Route ROWS pointer input to the widget the last render drew.
+    /// Wheel events go only to that widget: it owns the scroll state the
+    /// renderer reads. Table clicks sync the cursor into the list that
+    /// owns keyboard navigation, then keep list click bookkeeping.
+    pub(super) fn rows_pointer(&mut self, ev: &PointerEvent) -> Outcome {
+        if self.table_rendered {
+            let response = self.table.pointer(ev);
+            self.list.cursor = self.table.cursor;
+            if ev.wheel().is_some() {
+                return response.outcome();
+            }
+            return self.list.pointer(ev).outcome();
+        }
+        self.list.pointer(ev).outcome()
     }
 
     pub(super) fn button_pointer(
@@ -247,6 +337,7 @@ impl Dashboard {
         data: Option<&UsageBoard>,
         status: Status<'_>,
     ) {
+        self.table_rendered = false;
         let theme = ctx.theme;
         let title = if priority { "Priority" } else { "All Usage" };
         let meta = data.map_or_else(String::new, |data| {
@@ -400,18 +491,49 @@ impl Dashboard {
             (true, false) => "Value (% used)",
             (false, _) => "Value",
         };
-        line(list, 0, buf, label, theme.secondary().bg(theme.canvas));
-        let width = text::width(heading) as u16;
-        let x = list.right().saturating_sub(width + 3);
-        buf.set_string(x, list.y, heading, theme.secondary().bg(theme.canvas));
-        self.list.render(
-            Rect::new(list.x, list.y + 1, list.width, list.height - 1),
-            buf,
-            ctx,
-            theme.canvas,
-        );
+        if priority {
+            line(list, 0, buf, label, theme.secondary().bg(theme.canvas));
+            let width = text::width(heading) as u16;
+            let x = list.right().saturating_sub(width + 3);
+            buf.set_string(x, list.y, heading, theme.secondary().bg(theme.canvas));
+            self.list.render(
+                Rect::new(list.x, list.y + 1, list.width, list.height - 1),
+                buf,
+                ctx,
+                theme.canvas,
+            );
+        } else {
+            self.render_usage_table(list, buf, ctx, data, heading);
+        }
         if let Some(entry) = self.entries.get(self.cursor()) {
             render_preview(entry, data, preview, buf, ctx);
+        }
+    }
+
+    fn render_usage_table(
+        &mut self,
+        list: Rect,
+        buf: &mut Buffer,
+        ctx: &mut RenderCtx,
+        _data: &UsageBoard,
+        heading: &str,
+    ) {
+        self.table_rendered = true;
+        self.table.headings = vec!["Account".into(), "Reading".into(), heading.into()];
+        self.table.cursor = self.cursor();
+        self.table.render(list, buf, ctx, ctx.theme.canvas);
+        // The grouped layout is the navigation viewport when the table is
+        // rendered: the hidden ListBox never renders in this mode, so its
+        // viewport would stay zero (or stale from Priority) and
+        // PageUp/PageDown would move a single entry. Feed it the number
+        // of entries the table viewport actually shows.
+        if self.table.page_len > 0 {
+            self.list.core.scroll.set_viewport(self.table.page_len);
+        }
+        // Pointer clicks on the table move its cursor; mirror into the list
+        // that owns keyboard navigation so both read one selection.
+        if self.table.cursor != self.cursor() {
+            self.list.cursor = self.table.cursor;
         }
     }
 }
@@ -580,4 +702,140 @@ pub(super) fn quota_bar(
             BarSegment::Track
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usage_connections::BoardSettings;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::layout::Position;
+    use termrock::core::event::Key;
+    use termrock::core::focus::FocusRing;
+    use termrock::core::hit::{Axis, HitRegistry};
+    use termrock::core::pointer::PointerEvent;
+    use termrock::theme::{ColorLevel, Theme};
+    use termrock::ui::ctx::{Interaction, RenderCtx};
+
+    fn metric(i: usize) -> BoardMetric {
+        BoardMetric {
+            member_preferences: Vec::new(),
+            account: Some(format!("a{i}")),
+            members: Vec::new(),
+            provider: "p".into(),
+            metric: format!("m{i}"),
+            title: format!("acct{i}"),
+            label: "Session".into(),
+            bounded: false,
+            value: "1%".into(),
+            exact_value: String::new(),
+            group: "P".into(),
+            bar: None,
+            severity: Tone::Normal,
+            reset: None,
+            inspector: Vec::new(),
+            details: Vec::new(),
+            pinned: false,
+        }
+    }
+
+    fn board_data(n: usize) -> UsageBoard {
+        UsageBoard {
+            providers: Vec::new(),
+            priority: false,
+            summary: "All Usage".into(),
+            notices: Vec::new(),
+            attention: Vec::new(),
+            empty: false,
+            alerts: Vec::new(),
+            rows: (0..n).map(metric).collect(),
+            share: String::new(),
+            settings: BoardSettings {
+                flags: Vec::new(),
+                warning: 80,
+                critical: 95,
+                hidden: Vec::new(),
+                proxy: false,
+            },
+        }
+    }
+
+    fn render(dashboard: &mut Dashboard, data: &UsageBoard, area: Rect) -> (Buffer, HitRegistry) {
+        let theme = Theme::for_level(ColorLevel::TrueColor);
+        let mut buf = Buffer::empty(area);
+        let mut hits = HitRegistry::default();
+        let mut ring = FocusRing::default();
+        {
+            let mut ctx = RenderCtx::new(&theme, Interaction::default(), &mut hits, &mut ring);
+            dashboard.render(area, &mut buf, &mut ctx, false, Some(data), Status::Ready);
+        }
+        (buf, hits)
+    }
+
+    #[test]
+    fn compact_layout_wheel_scrolls_the_rendered_list_not_the_table() {
+        // Width < 40 renders the plain ListBox even in All Usage, so the
+        // wheel must move the list scroll the renderer reads, not the
+        // hidden grouped table's scroll.
+        let data = board_data(20);
+        let mut dashboard = Dashboard::default();
+        dashboard.replace(&data);
+        let (_, hits) = render(&mut dashboard, &data, Rect::new(0, 0, 30, 12));
+        assert!(!dashboard.table_rendered);
+        let ev = PointerEvent::wheel_on(
+            &hits,
+            ROWS,
+            Axis::Vertical,
+            3,
+            Position::new(5, 5),
+            KeyModifiers::NONE,
+        );
+        let _ = dashboard.rows_pointer(&ev);
+        assert!(
+            dashboard.list.core.scroll.offset > 0,
+            "wheel must scroll the visible list"
+        );
+        assert_eq!(dashboard.table.scroll.offset, 0);
+    }
+
+    #[test]
+    fn grouped_layout_feeds_its_viewport_to_keyboard_paging() {
+        // The hidden ListBox never renders in the grouped layout; without
+        // feeding it the table's entry page size, PageDown moves one row.
+        let data = board_data(20);
+        let mut dashboard = Dashboard::default();
+        dashboard.replace(&data);
+        let _ = render(&mut dashboard, &data, Rect::new(0, 0, 80, 14));
+        assert!(dashboard.table_rendered);
+        let page = dashboard.table.page_len;
+        assert!(page > 1 && page < 20, "page size from layout: {page}");
+        assert_eq!(dashboard.list.core.scroll.viewport_len, page);
+        let _ = dashboard.list.on_key(&Key {
+            code: KeyCode::PageDown,
+            mods: KeyModifiers::NONE,
+        });
+        assert_eq!(dashboard.cursor(), page);
+    }
+
+    #[test]
+    fn grouped_layout_wheel_scrolls_the_rendered_table() {
+        let data = board_data(20);
+        let mut dashboard = Dashboard::default();
+        dashboard.replace(&data);
+        let (_, hits) = render(&mut dashboard, &data, Rect::new(0, 0, 80, 14));
+        assert!(dashboard.table_rendered);
+        let ev = PointerEvent::wheel_on(
+            &hits,
+            ROWS,
+            Axis::Vertical,
+            3,
+            Position::new(5, 5),
+            KeyModifiers::NONE,
+        );
+        let _ = dashboard.rows_pointer(&ev);
+        assert!(
+            dashboard.table.scroll.offset > 0,
+            "wheel must scroll the visible table"
+        );
+    }
 }

@@ -35,6 +35,7 @@ use termrock::widgets::file_browser::{
     Choose, FileBrowser, FileBrowserResult, FileCmd, FileEntry, FileSource, FsSource, MemorySource,
     UrlEntry, UrlValidator,
 };
+use termrock::widgets::grouped_table::{GroupedRow, GroupedTable};
 use termrock::widgets::icon_button::IconButton;
 use termrock::widgets::list::{ListBox, ListCmd, ListItem, SelectMode};
 use termrock::widgets::list_detail::{Action, Event, Frame, Line, ListDetail, ListRow};
@@ -743,6 +744,52 @@ fn list_single() {
         "a toned meta column is not the muted one"
     );
     assert!(shot.hits.regions().iter().any(|r| r.id == list.row_id(1)));
+
+    // GroupedTable: the shared grouped wrapping table behind All Usage.
+    let mut grouped = GroupedTable::new(
+        WidgetId::of("collections.grouped_table"),
+        vec!["Account".into(), "Reading".into(), "Value".into()],
+    );
+    grouped.set_rows(vec![
+        GroupedRow::new(
+            "Provider",
+            vec!["Work".into(), "Session".into()],
+            "9%",
+            Tone::Error,
+        ),
+        GroupedRow::new(
+            "Provider",
+            vec!["Home".into(), "Weekly".into()],
+            "40%",
+            Tone::Normal,
+        ),
+    ]);
+    grouped.cursor = 1;
+    let grouped_shot = frame(
+        Rect::new(0, 0, 44, 6),
+        Interaction::default(),
+        |area, buf, ctx| {
+            let bg = ctx.theme.canvas;
+            grouped.render(area, buf, ctx, bg);
+        },
+    );
+    let grouped_text = text_of(&grouped_shot.buf);
+    assert!(
+        grouped_text.contains("Account"),
+        "grouped heading:\n{grouped_text}"
+    );
+    assert!(
+        grouped_text.contains("Work"),
+        "grouped row:\n{grouped_text}"
+    );
+    let _ = grouped.pointer(&PointerEvent::wheel_on(
+        &grouped_shot.hits,
+        grouped.id,
+        Axis::Vertical,
+        1,
+        Position::new(4, 2),
+        KeyModifiers::NONE,
+    ));
 
     assert_eq!(list.on_key(&key(KeyCode::Down)), Outcome::Changed);
     assert_eq!(list.cursor, 1);

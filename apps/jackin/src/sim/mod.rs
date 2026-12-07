@@ -26,6 +26,7 @@ fn save_success(snapshot: Snapshot) -> SaveSuccess {
 }
 
 pub mod changes;
+pub mod file_menu;
 pub mod launch;
 pub mod link;
 pub mod onepassword;

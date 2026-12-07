@@ -177,20 +177,21 @@ impl Board {
         w: &mut World,
         cx: &mut Cx,
     ) -> Outcome {
-        use termrock::core::pointer::MouseTarget;
-
         if let Some(action) = self.dashboard.button_pointer(ev) {
             return self.action(action, vec![], w, cx);
         }
         if ev.owner() == dashboard::ROWS {
-            let response = self.dashboard.list.pointer(ev);
+            // Route to whichever widget the last render drew (grouped
+            // table or compact/priority list); it owns the scroll state
+            // the renderer reads.
+            let outcome = self.dashboard.rows_pointer(ev);
             if ev.is(termrock::core::intent::Phase::Click) {
                 cx.focus.focus(dashboard::ROWS);
                 if ev.count() >= 2 && ev.index_of(termrock::core::id::Part::ROW).is_some() {
                     return self.action("save", vec![], w, cx);
                 }
             }
-            return response.outcome();
+            return outcome;
         }
         Outcome::Ignored
     }
