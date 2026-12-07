@@ -17,7 +17,7 @@ hk = "2.13.0"
 "github:tailrocks/velnor-new" = { version = "tools-v0.1.124", asset_pattern = "velnor-gen-*-unknown-linux-musl.tar.gz", os = ["linux"] }
 "cargo:https://github.com/tailrocks/velnor-new" = { version = "rev:4652dfef59d5f2a3e2a8e963067e4df98aa0bafd", crate = "velnor-gen", os = ["macos"] }
 "cargo:https://github.com/tailrocks/tuiscotti" = { version = "rev:f1fb3f276b8d49948881c07b3bbc619840b6cc93", crate = "tuiscotti-cli", os = ["macos"] }
-mr-boxington = "1.32.0"
+mr-boxington = "2.0.1"
 rust = { version = "1.100.1", profile = "minimal", components = [
   "clippy",
   "rustfmt",
