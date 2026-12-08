@@ -20,7 +20,7 @@ use jackin_console::domain::openshell;
 use jackin_console::domain::role::AccountOrder;
 use jackin_console::domain::surfaces::{LiveFacts, Surfaces};
 use jackin_console::domain::tuple::{
-    AccountRequirement, InstanceChoice, TupleIdentity, TupleOffer, TupleState,
+    AccountRequirement, InstanceChoice, ModelChoice, TupleIdentity, TupleOffer, TupleState,
 };
 use jackin_console::fixtures::{Scenario, app_with_world, world_for};
 use jackin_console::launch::{EnvAnswer, EnvQuestion, LaunchEvent, LaunchFeed, LaunchTarget};
@@ -421,6 +421,47 @@ fn the_simulator_accepts_each_allowed_model_and_refuses_unknown_models() {
 }
 
 #[test]
+fn automatic_and_explicit_model_choices_keep_the_same_resolved_model() {
+    let world = live_tuple_world(
+        vec![TupleOffer::supported(
+            Agent::Codex,
+            Provider::OpenAi,
+            &["dummy-model"],
+        )],
+        vec![ready_account(
+            "acct-codex-primary",
+            "Codex primary",
+            Provider::OpenAi,
+        )],
+    );
+    for model in [
+        ModelChoice::Automatic("dummy-model".into()),
+        ModelChoice::Explicit("dummy-model".into()),
+    ] {
+        let choice = InstanceChoice {
+            agent: Agent::Codex,
+            provider: Provider::OpenAi,
+            account: Some("acct-codex-primary".into()),
+            model: model.clone(),
+        };
+        assert_eq!(choice.model, model);
+        assert_eq!(choice.model.as_str(), "dummy-model");
+        assert_eq!(
+            validate_tuples(
+                &world,
+                &LaunchTarget {
+                    workspace: Some(1),
+                    role: "the-architect".into(),
+                    instances: vec![choice],
+                    task: None,
+                }
+            ),
+            None
+        );
+    }
+}
+
+#[test]
 fn the_cockpit_aggregates_credentials_for_every_choice_and_selected_provider() {
     let aggregate_world = |workspace: bool| {
         let accounts = vec![
@@ -796,7 +837,7 @@ fn launch_tuple(world: World, label: &str, expected: InstanceChoice) -> (App, St
     assert_eq!(actual.agent, expected.agent);
     assert_eq!(actual.provider, expected.provider);
     assert_eq!(actual.account, expected.account);
-    assert_eq!(actual.model, expected.model);
+    assert_eq!(actual.model, expected.model.as_str());
     (app, picker)
 }
 
@@ -1276,7 +1317,7 @@ fn assert_live_zai_launch(agent: Agent, docker: bool) {
             agent,
             provider: Provider::Zai,
             account: Some(id.clone()),
-            model,
+            model: model.into(),
         },
     );
     assert!(picker.contains("Role choice"), "{picker}");

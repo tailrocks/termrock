@@ -43,7 +43,7 @@ use crate::domain::instance::{
 };
 use crate::domain::precedence::PrecedenceLevel;
 use crate::domain::role::LaunchRole;
-use crate::domain::tuple::{AccountRequirement, InstanceChoice, TupleIdentity};
+use crate::domain::tuple::{AccountRequirement, InstanceChoice, ModelChoice, TupleIdentity};
 use crate::domain::vocabulary::fill_in;
 use crate::domain::workspace::WorkspaceId;
 use crate::world::{Health, LaunchSource, Msg, World, job};
@@ -249,7 +249,7 @@ impl LaunchChoice {
             agent: self.tuple.agent,
             provider: self.tuple.provider,
             account,
-            model: self.model.clone(),
+            model: ModelChoice::Automatic(self.model.clone()),
         })
     }
 }
