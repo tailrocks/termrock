@@ -2,11 +2,9 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
-
+use common::launch_recorder::LaunchRecorder;
 use common::*;
 use jackin_console::app::{App, Route};
-use jackin_console::backend::{Backend, Completion, Effect};
 use jackin_console::domain::account::LaunchBlock;
 use jackin_console::domain::account::{
     Account, CredentialSource, Lifecycle, ValidationLevel, ValidationState,
@@ -15,16 +13,15 @@ use jackin_console::domain::agent::{Agent, AgentBlocked, AuthMode, Provider};
 use jackin_console::domain::instance::{
     DaemonSnapshot, Instance, InstanceEntry, InstanceId, InstanceStatus,
 };
-use jackin_console::domain::launch::{LaunchContent, RefusalReason};
+use jackin_console::domain::launch::RefusalReason;
 use jackin_console::domain::openshell;
 use jackin_console::domain::role::AccountOrder;
 use jackin_console::domain::surfaces::{LiveFacts, Surfaces};
 use jackin_console::domain::tuple::{
-    AccountRequirement, InstanceChoice, ModelChoice, TupleIdentity, TupleOffer, TupleState,
+    AccountRequirement, InstanceChoice, TupleIdentity, TupleOffer, TupleState,
 };
 use jackin_console::fixtures::{Scenario, app_with_world, world_for};
-use jackin_console::launch::{EnvAnswer, EnvQuestion, LaunchEvent, LaunchFeed, LaunchTarget};
-use jackin_console::panes::{PaneBody, PaneRequest, PaneSpawn};
+use jackin_console::launch::{EnvAnswer, EnvQuestion, LaunchEvent, LaunchTarget};
 use jackin_console::screens::Go;
 use jackin_console::sim::launch::validate_tuples;
 use jackin_console::sim::{self, SimBackend};
@@ -178,57 +175,6 @@ fn bind_role(world: &mut World, bindings: &[(Agent, &str)]) {
         record.bindings.insert(*agent, (*account).into());
     }
     world.surfaces.roles = Some(admin);
-}
-
-#[derive(Debug)]
-struct LaunchRecorder {
-    inner: Arc<dyn Backend>,
-    targets: Mutex<Vec<LaunchTarget>>,
-}
-
-impl LaunchRecorder {
-    fn install(world: &mut World) -> Arc<Self> {
-        let recorder = Arc::new(Self {
-            inner: SimBackend::shared(),
-            targets: Mutex::new(vec![]),
-        });
-        world.backend = recorder.clone();
-        recorder
-    }
-
-    fn count(&self) -> usize {
-        self.targets.lock().expect("launch records").len()
-    }
-}
-
-impl Backend for LaunchRecorder {
-    fn perform(&self, effect: &Effect, world: &World) -> Option<Completion> {
-        self.inner.perform(effect, world)
-    }
-
-    fn launch_content(&self) -> Arc<LaunchContent> {
-        self.inner.launch_content()
-    }
-
-    fn account_requirement(&self, tuple: TupleIdentity) -> AccountRequirement {
-        self.inner.account_requirement(tuple)
-    }
-
-    fn launch(&self, world: &World, target: &LaunchTarget) -> Box<dyn LaunchFeed> {
-        self.targets
-            .lock()
-            .expect("launch records")
-            .push(target.clone());
-        self.inner.launch(world, target)
-    }
-
-    fn spawn_pane(&self, request: &PaneRequest, spawn: PaneSpawn) -> Box<dyn PaneBody> {
-        self.inner.spawn_pane(request, spawn)
-    }
-
-    fn initial_panes(&self, instance: &Instance) -> Vec<PaneRequest> {
-        self.inner.initial_panes(instance)
-    }
 }
 
 fn running_instance() -> Instance {
@@ -417,73 +363,6 @@ fn the_simulator_accepts_each_allowed_model_and_refuses_unknown_models() {
             available(&app.world.instances[before]).agents[0].model,
             model
         );
-    }
-}
-
-#[test]
-fn automatic_and_explicit_model_choices_survive_simulated_launch_recording() {
-    for model in [
-        ModelChoice::Automatic("dummy-model".into()),
-        ModelChoice::Explicit("dummy-model".into()),
-    ] {
-        let mut world = live_tuple_world(
-            vec![TupleOffer::supported(
-                Agent::Codex,
-                Provider::OpenAi,
-                &["dummy-model"],
-            )],
-            vec![ready_account(
-                "acct-codex-primary",
-                "Codex primary",
-                Provider::OpenAi,
-            )],
-        );
-        let recorder = LaunchRecorder::install(&mut world);
-        let mut app = started(world);
-        let choice = InstanceChoice {
-            agent: Agent::Codex,
-            provider: Provider::OpenAi,
-            account: Some("acct-codex-primary".into()),
-            model: model.clone(),
-        };
-        app.go(Go::LaunchMany {
-            workspace: Some(1),
-            role: "the-architect".into(),
-            instances: vec![choice],
-            task: None,
-        });
-        tick_until(&mut app, "the launch result is recorded", |app| {
-            app.world.instances.iter().any(|instance| {
-                instance.as_available().is_some_and(|instance| {
-                    instance
-                        .agents
-                        .iter()
-                        .any(|agent| agent.model == "dummy-model")
-                })
-            })
-        });
-        let targets = recorder.targets.lock().expect("launch records").clone();
-        let [target] = targets.as_slice() else {
-            panic!("one launch target expected");
-        };
-        assert_eq!(target.instances[0].model, model);
-        let recorded = app
-            .world
-            .instances
-            .iter()
-            .filter_map(InstanceEntry::as_available)
-            .find(|instance| {
-                instance
-                    .agents
-                    .iter()
-                    .any(|agent| agent.model == "dummy-model")
-            })
-            .expect("simulated launch record");
-        let [agent] = recorded.agents.as_slice() else {
-            panic!("one recorded agent expected");
-        };
-        assert_eq!(agent.model, "dummy-model");
-        assert_eq!(agent.model_choice, model);
     }
 }
 
