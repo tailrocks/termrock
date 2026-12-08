@@ -501,6 +501,7 @@ impl SimLaunch {
                     provider: choice.provider,
                     account: choice.account.clone(),
                     model: choice.model.as_str().to_owned(),
+                    model_choice: choice.model.clone(),
                     branch: None,
                     state: crate::domain::instance::AgentState::Idle,
                 })
