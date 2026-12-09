@@ -3,7 +3,7 @@
 use jackin_console::domain::agent::{Agent, Provider};
 use jackin_console::domain::instance::{AgentInstanceView, AgentState, InstanceEntry, InstanceId};
 use jackin_console::domain::launch::RefusalReason;
-use jackin_console::domain::tuple::{InstanceChoice, TupleOffer, TupleState};
+use jackin_console::domain::tuple::{InstanceChoice, ModelChoice, TupleOffer, TupleState};
 use jackin_console::fixtures::{Scenario, world_for};
 use jackin_console::launch::LaunchTarget;
 use jackin_console::sim::SimBackend;
@@ -269,6 +269,7 @@ fn initial_panes_follow_instance_agents_in_order() {
         provider: Provider::OpenAi,
         account: None,
         model: String::new(),
+        model_choice: ModelChoice::Automatic(String::new()),
         branch: None,
         state: AgentState::Idle,
     };

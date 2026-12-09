@@ -319,6 +319,7 @@ fn instance(
             provider: agent.provider(),
             account: None,
             model: String::new(),
+            model_choice: crate::domain::tuple::ModelChoice::Automatic(String::new()),
             branch: None,
             state: crate::domain::instance::AgentState::Idle,
         }],

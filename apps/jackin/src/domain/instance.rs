@@ -417,6 +417,7 @@ pub struct AgentInstanceView {
     pub provider: super::agent::Provider,
     pub account: Option<super::account::AccountId>,
     pub model: String,
+    pub model_choice: super::tuple::ModelChoice,
     pub branch: Option<String>,
     pub state: AgentState,
 }
