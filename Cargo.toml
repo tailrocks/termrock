@@ -94,7 +94,7 @@ termrock-text = { path = "crates/termrock-text", version = "0.1.0" }
 termrock-theme = { path = "crates/termrock-theme", version = "0.1.0" }
 termrock-viewport = { path = "crates/termrock-viewport", version = "0.1.0" }
 tui-test = { package = "tuiscotti-tui-test", version = "=0.2.1" }
-tuiscotti-latest = { package = "tuiscotti", git = "https://github.com/tailrocks/tuiscotti", rev = "bcac546732baf30c38d9c693a3543665a27a157b" }
+tuiscotti-latest = { package = "tuiscotti", git = "https://github.com/tailrocks/tuiscotti", rev = "a489aaf5752b041e3b5467bcf26ba3c3db1824c0" }
 
 [profile.dev.package."*"]
 opt-level = 3
