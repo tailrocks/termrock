@@ -53,11 +53,37 @@ pub struct TupleOffer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelChoice {
+    Automatic(String),
+    Explicit(String),
+}
+
+impl ModelChoice {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Automatic(model) | Self::Explicit(model) => model,
+        }
+    }
+}
+
+impl From<String> for ModelChoice {
+    fn from(model: String) -> Self {
+        Self::Explicit(model)
+    }
+}
+
+impl From<&str> for ModelChoice {
+    fn from(model: &str) -> Self {
+        Self::Explicit(model.to_owned())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceChoice {
     pub agent: Agent,
     pub provider: Provider,
     pub account: Option<AccountId>,
-    pub model: String,
+    pub model: ModelChoice,
 }
 
 impl TupleOffer {
