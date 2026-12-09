@@ -279,7 +279,12 @@ pub fn validate_tuples(w: &World, target: &LaunchTarget) -> Option<RefusalReason
                     reason: offer.reason.clone(),
                 });
             }
-            if !offer.allowed_models.is_empty() && !offer.allowed_models.contains(&choice.model) {
+            if !offer.allowed_models.is_empty()
+                && !offer
+                    .allowed_models
+                    .iter()
+                    .any(|model| model == choice.model.as_str())
+            {
                 return Some(RefusalReason::TupleNotLaunchable {
                     agent: choice.agent,
                     provider: choice.provider,
@@ -287,7 +292,7 @@ pub fn validate_tuples(w: &World, target: &LaunchTarget) -> Option<RefusalReason
                     reason: Some("unknown model".into()),
                 });
             }
-        } else if choice.provider != choice.agent.provider() || !choice.model.is_empty() {
+        } else if choice.provider != choice.agent.provider() || !choice.model.as_str().is_empty() {
             return Some(RefusalReason::TupleNotLaunchable {
                 agent: choice.agent,
                 provider: choice.provider,
@@ -495,7 +500,8 @@ impl SimLaunch {
                     agent: choice.agent,
                     provider: choice.provider,
                     account: choice.account.clone(),
-                    model: choice.model.clone(),
+                    model: choice.model.as_str().to_owned(),
+                    model_choice: choice.model.clone(),
                     branch: None,
                     state: crate::domain::instance::AgentState::Idle,
                 })

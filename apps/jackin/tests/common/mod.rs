@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod launch_recorder;
+
 use jackin_console::app::App;
 use jackin_console::backend::Effect;
 use jackin_console::fixtures::{Scenario, app_for, app_with_world};

@@ -54,6 +54,10 @@
               "source": "apps/holla/src/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -293,6 +297,13 @@
               "source": "crates/termrock/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "cli",
+            "default",
+            "product",
+            "terminal",
+            "work-metrics"
           ]
         },
         {
@@ -384,6 +395,10 @@
               "source": "crates/termrock-catalog/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -466,6 +481,10 @@
               "source": "crates/termrock-collections/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -523,6 +542,10 @@
               "source": "crates/termrock-controls/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -589,6 +612,11 @@
               "source": "crates/termrock-core/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "cli",
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -613,6 +641,10 @@
               "source": "crates/termrock-metrics/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -655,6 +687,10 @@
               "source": "crates/termrock-text/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "test-support"
           ]
         },
         {
@@ -702,6 +738,10 @@
               "source": "crates/termrock-runtime/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -791,6 +831,10 @@
               "source": "crates/termrock-feedback/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -858,6 +902,10 @@
               "source": "crates/termrock-fields/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -930,6 +978,10 @@
               "source": "crates/termrock-overlays/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1069,6 +1121,10 @@
               "source": "crates/termrock-viewport/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1146,6 +1202,10 @@
               "source": "crates/termrock-grid/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1228,6 +1288,10 @@
               "source": "crates/termrock-navigation/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1409,6 +1473,10 @@
               "source": "crates/termrock-conformance/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1506,6 +1574,10 @@
               "source": "crates/termrock-shell/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1688,6 +1760,10 @@
               "source": "crates/termrock-editors/src/lib.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1746,6 +1822,10 @@
               "source": "crates/termrock-session/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -1833,6 +1913,10 @@
               "source": "crates/termrock-terminal/tests/regressions/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -2522,6 +2606,12 @@
               "source": "apps/jackin/tests/world.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "demo",
+            "product",
+            "work-metrics"
           ]
         },
         {
@@ -2586,6 +2676,10 @@
               "source": "apps/showcase/src/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -2639,6 +2733,10 @@
               "source": "apps/tablepro/src/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "default",
+            "work-metrics"
           ]
         },
         {
@@ -2773,6 +2871,9 @@
               "source": "crates/termrock-functional/tests/functional/main.rs",
               "requires_features": false
             }
+          ],
+          "features": [
+            "work-metrics"
           ]
         }
       ]
