@@ -6,7 +6,7 @@ actionlint = "1.7.12"
 shellcheck = "0.11.0"
 zizmor = "1.33.1"
 jactionlint = "2.6.0"
-gh = "2.106.1"
+gh = "2.107.0"
 hk = "2.15.0"
 # velnor-gen (tools release tag). velnor-gen refuses a tool that applies on the
 # runner OS without a prebuilt binary in mise.lock, and the release has no macOS
