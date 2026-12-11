@@ -23,7 +23,6 @@ pub fn product_label(id: &str) -> &str {
     match id {
         "codex" | "chatgpt" => "ChatGPT / Codex",
         "zai" => "Z.AI",
-        "cursor" => "Cursor",
         "amp" => "Amp",
         _ => PRODUCTS
             .iter()

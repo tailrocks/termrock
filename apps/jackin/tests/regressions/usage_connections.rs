@@ -1035,7 +1035,6 @@ fn product_label_resolves_raw_slugs() {
     assert_eq!(product_label("google-cloud-billing"), "Google Cloud");
     assert_eq!(product_label("zai"), "Z.AI");
     assert_eq!(product_label("codex"), "ChatGPT / Codex");
-    assert_eq!(product_label("cursor"), "Cursor");
     assert_eq!(product_label("amp"), "Amp");
 }
 

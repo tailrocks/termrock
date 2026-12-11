@@ -106,7 +106,6 @@ pub enum Provider {
     Moonshot,
     Zai,
     MiniMax,
-    Cursor,
     Gemini,
     Openrouter,
     Antigravity,
@@ -116,7 +115,7 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 15] = [
+    pub const ALL: [Provider; 14] = [
         Provider::Anthropic,
         Provider::OpenAi,
         Provider::Amp,
@@ -125,7 +124,6 @@ impl Provider {
         Provider::Moonshot,
         Provider::Zai,
         Provider::MiniMax,
-        Provider::Cursor,
         Provider::Gemini,
         Provider::Openrouter,
         Provider::Antigravity,
@@ -144,7 +142,6 @@ impl Provider {
             Provider::Moonshot => "Moonshot / Kimi",
             Provider::Zai => "Z.AI",
             Provider::MiniMax => "MiniMax",
-            Provider::Cursor => "Cursor",
             Provider::Gemini => "Google Gemini",
             Provider::Openrouter => "OpenRouter",
             Provider::Antigravity => "Antigravity",
@@ -164,7 +161,6 @@ impl Provider {
             Provider::Moonshot => "Moonshot",
             Provider::Zai => "Z.AI",
             Provider::MiniMax => "MiniMax",
-            Provider::Cursor => "Cursor",
             Provider::Gemini => "Gemini",
             Provider::Openrouter => "OpenRouter",
             Provider::Antigravity => "Antigravity",
@@ -184,8 +180,7 @@ impl Provider {
             Provider::Moonshot => UsageSurface::Kimi,
             Provider::Zai => UsageSurface::Zai,
             Provider::MiniMax => UsageSurface::Minimax,
-            Provider::Cursor
-            | Provider::Gemini
+            Provider::Gemini
             | Provider::Openrouter
             | Provider::Antigravity
             | Provider::Hermes
@@ -204,7 +199,6 @@ impl Provider {
             Provider::Moonshot => Some(Agent::KimiCode),
             Provider::Zai
             | Provider::MiniMax
-            | Provider::Cursor
             | Provider::Gemini
             | Provider::Openrouter
             | Provider::Antigravity
@@ -228,7 +222,6 @@ impl Provider {
             Provider::Moonshot => "Kimi Code API key",
             Provider::Zai => "Z.AI API key",
             Provider::MiniMax => "MiniMax API key",
-            Provider::Cursor => "Cursor API key",
             Provider::Gemini => "Gemini API key",
             Provider::Openrouter => "OpenRouter API key",
             Provider::Antigravity => "Antigravity API key",
@@ -248,7 +241,6 @@ impl Provider {
             Provider::Moonshot => "Kimi profile folder",
             Provider::Zai => "Z.AI profile folder",
             Provider::MiniMax => "MiniMax profile folder",
-            Provider::Cursor => "Cursor profile folder",
             Provider::Gemini => "Gemini profile folder",
             Provider::Openrouter => "OpenRouter profile folder",
             Provider::Antigravity => "Antigravity profile folder",

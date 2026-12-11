@@ -834,7 +834,6 @@ impl AccountsScreen {
                 Provider::OpenAi => "~/.codex  (CODEX_HOME)".into(),
                 Provider::XAi => "~/.grok".into(),
                 Provider::Gemini => "~/.gemini".into(),
-                Provider::Cursor => "~/.cursor".into(),
                 _ => "~/.local/share/opencode".into(),
             };
             i.label = provider.folder_label().to_owned();
