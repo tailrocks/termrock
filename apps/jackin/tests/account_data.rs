@@ -46,8 +46,8 @@ fn form(sources: &[(SourceKind, &str)], default_source: Option<usize>) -> Accoun
     AccountForm {
         providers: vec![
             ProviderChoice {
-                provider: Provider::Cursor,
-                label: "Cursor · Cursor".into(),
+                provider: Provider::Gemini,
+                label: "Gemini · Gemini".into(),
             },
             ProviderChoice {
                 provider: Provider::OpenAi,
@@ -197,7 +197,7 @@ fn the_form_lists_come_from_the_data() {
     let mut app = app_with(Scenario::AccountsMixed, world);
     press(&mut app, "a");
     let screen = screen(&mut app);
-    assert!(screen.contains("Cursor · Cursor"), "{screen}");
+    assert!(screen.contains("Gemini · Gemini"), "{screen}");
     assert!(screen.contains("(●) Local agent folder  (recommended)"));
     assert!(screen.contains("( ) 1Password item / field  (usage only)"));
     assert!(!screen.contains("1Password item / field  (recommended)"));
@@ -248,7 +248,7 @@ fn the_default_form_is_the_demo_form() {
 
 #[test]
 fn the_new_providers_have_no_usage_surface() {
-    for provider in [Provider::Cursor, Provider::Gemini, Provider::Openrouter] {
+    for provider in [Provider::Gemini, Provider::Openrouter] {
         assert_eq!(provider.usage_surface(), UsageSurface::Unsupported);
         assert_eq!(provider.agent(), None);
         assert!(!provider.label().is_empty() && !provider.short().is_empty());
@@ -269,11 +269,11 @@ fn registered_mimo_accounts_are_associated_with_mimo_code() {
         },
     );
     let unrelated = Account::registered(
-        "cursor-account",
-        "Cursor",
-        Provider::Cursor,
+        "gemini-account",
+        "Gemini",
+        Provider::Gemini,
         CredentialSource::HostEnv {
-            var: "CURSOR_API_KEY".into(),
+            var: "GEMINI_API_KEY".into(),
             detected: DetectedKind::Unknown,
         },
     );

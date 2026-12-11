@@ -817,13 +817,12 @@ fn provider_slot(p: Provider) -> usize {
         Provider::Moonshot => 5,
         Provider::Zai => 6,
         Provider::MiniMax => 7,
-        Provider::Cursor => 8,
-        Provider::Gemini => 9,
-        Provider::Openrouter => 10,
-        Provider::Antigravity => 11,
-        Provider::Hermes => 12,
-        Provider::Muse => 13,
-        Provider::Mimo => 14,
+        Provider::Gemini => 8,
+        Provider::Openrouter => 9,
+        Provider::Antigravity => 10,
+        Provider::Hermes => 11,
+        Provider::Muse => 12,
+        Provider::Mimo => 13,
     }
 }
 
