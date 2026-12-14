@@ -3009,7 +3009,7 @@
     }
   },
   "manifests": {
-    "Cargo.toml": "fff1f746732cb1aa6024a31da59dbf22e8eb8dadc25c251f92c15e337fc0e454",
+    "Cargo.toml": "13b13ec4c3b0b5c38bbf5d450c8abaadc142fa75d5e88ae82ce60bef0859d1b9",
     "apps/holla/Cargo.toml": "27a3ce635cb43f097b7bd0166e11e320a3db21442850fb8012672260e338a938",
     "apps/jackin/Cargo.toml": "a996366ec12d3f3e1dec4595e7d1650580cf56ea3c96618b9592b9a8fadc8eb5",
     "apps/showcase/Cargo.toml": "e476a80e2eb4db31229f365493df716b66ce0542866f8e3464d5c0882e5d3938",
