@@ -59,9 +59,9 @@ url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9
 url_api = "https://api.github.com/repos/nextest-rs/nextest/releases/assets/703616437"
 
 [[tools."cargo:https://github.com/tailrocks/tuiscotti"]]
-version = "rev:bcac546732baf30c38d9c693a3543665a27a157b"
+version = "rev:649c5b9033dba1fb903c689ba7218c8e386b7cbb"
 backend = "cargo:https://github.com/tailrocks/tuiscotti"
-specifiers = ["rev:bcac546732baf30c38d9c693a3543665a27a157b"]
+specifiers = ["rev:649c5b9033dba1fb903c689ba7218c8e386b7cbb"]
 
 [tools."cargo:https://github.com/tailrocks/tuiscotti".options]
 crate = "tuiscotti-cli"
