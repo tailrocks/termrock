@@ -183,6 +183,25 @@ fn repository_config_default_branch_is_main() {
 }
 
 #[test]
+fn claude_symlink_is_declared_as_a_non_input() {
+    let config = toml_table(
+        include_str!("../../../../.velnor/rust-ci.toml"),
+        ".velnor/rust-ci.toml",
+    );
+    let non_inputs = config
+        .get("non_inputs")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .collect::<Vec<_>>();
+    assert!(
+        non_inputs.contains(&"CLAUDE.md"),
+        "the root CLAUDE.md symlink must be an exact non-input so cache reporting need not follow its referent"
+    );
+}
+
+#[test]
 fn generated_workflow_pushes_only_the_default_branch() {
     let workflow = include_str!("../../../../.github/workflows/ci.yml");
     assert_eq!(push_branches(workflow), ["main"]);
