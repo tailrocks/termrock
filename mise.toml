@@ -1,4 +1,4 @@
-min_version = { hard = "2026.12.0", soft = "2026.12.5" }
+min_version = { hard = "2026.12.0", soft = "2026.12.8" }
 
 [tools]
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.151"
