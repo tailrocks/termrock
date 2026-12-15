@@ -2725,7 +2725,7 @@ dependencies = [
 [[package]]
 name = "tuiscotti"
 version = "0.4.0"
-source = "git+https://github.com/tailrocks/tuiscotti?rev=649c5b9033dba1fb903c689ba7218c8e386b7cbb#649c5b9033dba1fb903c689ba7218c8e386b7cbb"
+source = "git+https://github.com/tailrocks/tuiscotti?rev=619dfc502ec3a891dd0ccf18f5843fc506dae536#619dfc502ec3a891dd0ccf18f5843fc506dae536"
 dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
