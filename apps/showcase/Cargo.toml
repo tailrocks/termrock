@@ -26,4 +26,4 @@ syn = { version = "=3.0.10", features = ["full", "visit"] }
 serde_json = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
-libc = "=0.2.191"
+libc = "=0.2.192"
