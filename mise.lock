@@ -177,26 +177,26 @@ signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/rel
 repository_ids = { repository = "1404951382" }
 
 [[tools.mr-boxington]]
-version = "2.1.0"
+version = "2.6.0"
 backend = "packslip:github.com/jdx/mr-boxington"
-specifiers = ["2.1.0"]
+specifiers = ["2.6.0"]
 unsupported_platforms = ["macos-x64"]
 
 [tools.mr-boxington."platforms.linux-arm64"]
-checksum = "sha256:04a6f894943f61370baee2dae5d8fa90c442cbbac95c4c045f3a114cc902a58d"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.1.0/mbx-aarch64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:fce628addd6094518a4df954122e7021b012d586e8067135a8eb5b2ed7912ab2"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-aarch64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-x64"]
-checksum = "sha256:c315129efb715194638e49ad77b8a3b9ed028af859cc5887070ce626c73f80c5"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.1.0/mbx-x86_64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:336bad294f3fbaf1e2a394539622a56cd20674e15048f32287129bdda6206305"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-x86_64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.macos-arm64"]
-checksum = "sha256:42cbf8b3de53dddfd61dc3bf769203e53fc58f54ffe8ed5f592bac3bca88eda6"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.1.0/mbx-aarch64-apple-darwin.tar.gz"
+checksum = "sha256:d847e58dfbe6c5948a5b5595c937d7660aed541d1da28b623a76b2db1e8f40cd"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-aarch64-apple-darwin.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
